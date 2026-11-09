@@ -1,0 +1,512 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>persmodel · system architecture</title>
+<style>
+/* Self-contained on purpose: a project that runs with the network unplugged
+   should not need a CDN to explain itself. No external fonts, no scripts. */
+:root{
+  --bg:#08090D; --surface:#0F1117; --surface2:#161923; --surface3:#1C2030;
+  --border:#232735; --border-hi:#313749;
+  --text:#E8EAF0; --muted:#9BA3B4; --dim:#7E8698;
+  --accent:#7C6BF5; --accent-hi:#A99BFF; --cyan:#22D3EE;
+  --ok:#34D399; --warn:#F5B544; --err:#F4685F;
+  --mono:ui-monospace,"JetBrains Mono","SF Mono","DejaVu Sans Mono",monospace;
+  --sans:"IBM Plex Sans",ui-sans-serif,system-ui,-apple-system,sans-serif;
+}
+*{box-sizing:border-box}
+html,body{height:100%;margin:0}
+body{
+  background:var(--bg);color:var(--text);font-family:var(--sans);font-size:14px;
+  display:flex;flex-direction:column;overflow:hidden;-webkit-font-smoothing:antialiased;
+}
+header{
+  display:flex;align-items:center;justify-content:space-between;gap:16px;
+  padding:14px 20px;border-bottom:1px solid var(--border);
+  background:linear-gradient(180deg,var(--surface),var(--bg));
+}
+.brand{display:flex;align-items:baseline;gap:10px}
+.brand h1{margin:0;font-size:17px;font-weight:600;letter-spacing:-.01em}
+.brand span{color:var(--dim);font-family:var(--mono);font-size:12px}
+.legend{display:flex;gap:14px;flex-wrap:wrap}
+.legend i{
+  display:inline-flex;align-items:center;gap:6px;font-style:normal;
+  font-family:var(--mono);font-size:11px;color:var(--muted);
+}
+.legend i::before{content:"";width:10px;height:10px;border-radius:3px;border:1px solid}
+.lg-stage::before{background:#161923;border-color:var(--border-hi)}
+.lg-net::before{background:#2A1414;border-color:var(--err)}
+.lg-store::before{background:#0E1A17;border-color:var(--ok)}
+.lg-ui::before{background:var(--accent);border-color:var(--accent-hi)}
+
+main{flex:1;display:flex;min-height:0}
+#stage{flex:1;position:relative;min-width:0;overflow:hidden;cursor:grab}
+#stage.dragging{cursor:grabbing}
+svg{display:block;width:100%;height:100%;touch-action:none}
+
+.controls{
+  position:absolute;right:16px;bottom:16px;display:grid;gap:6px;
+  grid-template-columns:repeat(2,36px);
+}
+.controls button{
+  width:36px;height:36px;display:grid;place-items:center;
+  background:var(--surface2);border:1px solid var(--border-hi);border-radius:8px;
+  color:var(--muted);cursor:pointer;font-family:var(--mono);font-size:15px;
+  transition:background .15s,color .15s,border-color .15s;
+}
+.controls button:hover{background:var(--surface3);color:var(--text);border-color:var(--accent)}
+.controls button:focus-visible{outline:2px solid var(--accent-hi);outline-offset:2px}
+.controls .wide{grid-column:span 2;width:auto;font-size:11px;letter-spacing:.04em}
+
+aside{
+  width:330px;flex:none;border-left:1px solid var(--border);background:var(--surface);
+  padding:18px;overflow-y:auto;
+}
+aside h2{margin:0 0 4px;font-size:15px;font-weight:600}
+aside .kind{
+  display:inline-block;font-family:var(--mono);font-size:10.5px;letter-spacing:.06em;
+  padding:2px 8px;border-radius:99px;border:1px solid var(--border-hi);
+  color:var(--muted);margin-bottom:12px;
+}
+aside p{margin:0 0 12px;color:var(--muted);line-height:1.55;font-size:13px}
+aside code{
+  font-family:var(--mono);font-size:11.5px;color:var(--cyan);
+  background:var(--bg);border:1px solid var(--border);border-radius:5px;
+  padding:1px 5px;
+}
+aside .cmd{
+  display:block;padding:9px 11px;background:var(--bg);border:1px solid var(--border);
+  border-radius:7px;color:var(--cyan);font-family:var(--mono);font-size:11.5px;
+  margin:0 0 12px;overflow-x:auto;white-space:pre;
+}
+aside ul{margin:0 0 12px;padding-left:18px;color:var(--muted);font-size:12.5px;line-height:1.6}
+aside .hint{color:var(--dim);font-size:12px;line-height:1.5}
+.io{display:grid;grid-template-columns:auto 1fr;gap:4px 10px;font-size:12px;margin-bottom:12px}
+.io dt{color:var(--dim);font-family:var(--mono);font-size:11px}
+.io dd{margin:0;color:var(--muted)}
+
+/* diagram elements */
+.layer rect{fill:#0C0E14;stroke:#1B1F2B;stroke-width:1;rx:12}
+.layer text{fill:var(--dim);font-family:var(--mono);font-size:11px;letter-spacing:.14em}
+.node{cursor:pointer}
+.node rect{rx:8;stroke-width:1.5;transition:filter .15s}
+.node text{font-family:var(--mono);font-size:12px;dominant-baseline:middle}
+.node .sub{font-size:10px;fill:var(--dim)}
+.node:hover rect{filter:brightness(1.35)}
+.node.sel rect{stroke-width:2.5}
+.edge{fill:none;stroke:#39405A;stroke-width:1.6;marker-end:url(#arrow)}
+.edge.net{stroke:var(--err);stroke-width:2.2;marker-end:url(#arrow-err);stroke-dasharray:7 4}
+.edge.evt{stroke:var(--cyan);stroke-width:1.4;stroke-dasharray:3 4;marker-end:url(#arrow-cy)}
+.edge.dim{opacity:.16}
+.edge.hot{stroke:var(--accent-hi);stroke-width:2.6;marker-end:url(#arrow-ac);opacity:1}
+.node.dim{opacity:.22}
+.edge-label{font-family:var(--mono);font-size:10px;fill:var(--err)}
+
+@media (max-width:900px){
+  aside{display:none}
+  .legend{display:none}
+}
+@media (prefers-reduced-motion:reduce){*{transition:none!important}}
+</style>
+</head>
+<body>
+
+<header>
+  <div class="brand">
+    <h1>persmodel</h1>
+    <span>system architecture</span>
+  </div>
+  <div class="legend">
+    <i class="lg-ui">interface</i>
+    <i class="lg-stage">stage</i>
+    <i class="lg-store">on disk</i>
+    <i class="lg-net">network</i>
+  </div>
+</header>
+
+<main>
+  <div id="stage">
+    <svg id="svg" role="img" aria-label="persmodel architecture diagram">
+      <defs>
+        <marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6"
+                markerHeight="6" orient="auto-start-reverse">
+          <path d="M0 0 L10 5 L0 10 z" fill="#39405A"/>
+        </marker>
+        <marker id="arrow-err" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6"
+                markerHeight="6" orient="auto-start-reverse">
+          <path d="M0 0 L10 5 L0 10 z" fill="#F4685F"/>
+        </marker>
+        <marker id="arrow-cy" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6"
+                markerHeight="6" orient="auto-start-reverse">
+          <path d="M0 0 L10 5 L0 10 z" fill="#22D3EE"/>
+        </marker>
+        <marker id="arrow-ac" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6"
+                markerHeight="6" orient="auto-start-reverse">
+          <path d="M0 0 L10 5 L0 10 z" fill="#A99BFF"/>
+        </marker>
+      </defs>
+      <g id="viewport">
+        <g id="layers"></g>
+        <g id="edges"></g>
+        <g id="nodes"></g>
+      </g>
+    </svg>
+
+    <div class="controls">
+      <button id="zin"  title="Zoom in (+)"      aria-label="Zoom in">+</button>
+      <button id="zout" title="Zoom out (−)"     aria-label="Zoom out">−</button>
+      <button id="fit" class="wide" title="Fit to view (F)">FIT</button>
+      <button id="reset" class="wide" title="Reset (0)">RESET</button>
+    </div>
+  </div>
+
+  <aside id="panel">
+    <h2 id="p-title">persmodel</h2>
+    <span class="kind" id="p-kind">overview</span>
+    <p id="p-desc">
+      Click any node to see what it does, what it reads and writes, and the
+      command that drives it. Drag to pan, scroll to zoom.
+    </p>
+    <div id="p-body"></div>
+    <p class="hint">
+      Keys: <code>+</code> <code>−</code> zoom · <code>0</code> reset ·
+      <code>f</code> fit · <code>esc</code> deselect
+    </p>
+  </aside>
+</main>
+
+<script>
+(() => {
+'use strict';
+
+/* ───────────────────────────────── model ─────────────────────────────── */
+const LAYERS = [
+  { id:'iface',  label:'INTERFACE',        y:120, h:96  },
+  { id:'orch',   label:'ORCHESTRATION',    y:252, h:96  },
+  { id:'stages', label:'PIPELINE STAGES',  y:384, h:96  },
+  { id:'rt',     label:'RUNTIMES',         y:516, h:96  },
+  { id:'disk',   label:'ON DISK',          y:648, h:96  },
+];
+
+const W = 148, H = 54;           // node box
+const NODES = [
+  { id:'you', x:506, y:34, w:120, h:40, kind:'ui', label:'you',
+    sub:'operator', desc:'A person at a terminal. There is no server, no browser and no account — the whole system is driven from one shell.' },
+
+  { id:'tui', layer:'iface', col:0, kind:'ui', label:'console', sub:'Textual TUI',
+    desc:'The terminal interface. Every key spawns a real background process and renders that process\'s own output and progress.',
+    cmd:'python -m persmodel',
+    io:[['reads','sources, parameters'],['writes','nothing itself']],
+    bullets:['1–4 run a stage, x aborts','Re-attaches to a job already running','Sub-cell progress bars (320 positions across 40 cells)'] },
+  { id:'cli', layer:'iface', col:1, kind:'stage', label:'stage CLIs', sub:'python -m persmodel.·',
+    desc:'Every stage is also a standalone command with its own flags and help. The console composes these, it does not replace them.',
+    cmd:'python -m persmodel.ingest --help' },
+
+  { id:'runner', layer:'orch', col:0, kind:'stage', label:'runner', sub:'supervised processes',
+    desc:'Launches one stage at a time as a subprocess in its own process group, streams its output, and reaps the whole group on abort.',
+    bullets:['argv lists, never shell strings','SIGTERM → SIGKILL after 8s','One stage at a time — two would fight over the GPU'] },
+  { id:'sources', layer:'orch', col:1, kind:'store', label:'sources', sub:'paths, never copies',
+    desc:'Your document folders are stored as absolute paths. Stage 1 is launched with --input <path>, so files are read where they already live.',
+    io:[['stores','data/sources.json'],['copies','nothing']],
+    bullets:['Selecting a 30 GB archive is instant','Prunes .venv, node_modules, .git'] },
+  { id:'events', layer:'orch', col:2, kind:'cyan', label:'event channel', sub:'@@PM on its own fd',
+    desc:'Stages emit structured JSON progress on a dedicated inherited file descriptor — not stdout, because rich writes there concurrently and tears event lines in half.',
+    bullets:['Writes under PIPE_BUF are atomic','Drives the real progress bar','Carries artefact paths back to the console'] },
+
+  { id:'fetch',  layer:'stages', col:0, kind:'net', label:'0 · fetch', sub:'the only socket',
+    desc:'The single command permitted to use the network. Downloads weights once, deliberately, into models/ where every other stage finds them offline.',
+    cmd:'python -m persmodel.fetch org/model',
+    bullets:['--list shows what is already local','Detects tokenizer-only leftovers','Prefers safetensors over duplicate .bin'] },
+  { id:'ingest', layer:'stages', col:1, kind:'stage', label:'1 · ingest', sub:'docs → corpus',
+    desc:'Parses PDF, DOCX, EPUB, HTML and text; repairs hyphenation, re-flows paragraphs, strips running headers, chunks on paragraph boundaries and de-duplicates.',
+    cmd:'python -m persmodel.ingest --input ~/docs',
+    io:[['reads','your folders'],['writes','data/processed/corpus.jsonl']] },
+  { id:'finetune', layer:'stages', col:2, kind:'stage', label:'2 · finetune', sub:'LoRA + RoPE',
+    desc:'QLoRA fine-tuning with context-window extension (linear, dynamic-NTK or YaRN). Packing, completion-only masking and the collator are implemented on stock transformers.Trainer.',
+    cmd:'python -m persmodel.finetune --uncensored',
+    io:[['reads','corpus + base weights'],['writes','out/adapters/']] },
+  { id:'gguf', layer:'stages', col:3, kind:'stage', label:'3 · gguf', sub:'merge → quantise',
+    desc:'Builds llama.cpp, merges the adapter on CPU, converts to GGUF and quantises. Every input is resolved before the build starts, so a typo costs a second, not four minutes.',
+    cmd:'python -m persmodel.gguf --quant Q4_K_M',
+    io:[['reads','base + adapter'],['writes','out/gguf/*.gguf']] },
+  { id:'agent', layer:'stages', col:4, kind:'stage', label:'4 · agent', sub:'tool loop',
+    desc:'Runs the GGUF and lets it call tools. Schemas are compiled into a GBNF grammar handed to the sampler, so a small model physically cannot emit a malformed call.',
+    cmd:'python -m persmodel.agent -m model.gguf -i',
+    bullets:['Sandboxed filesystem tools','AST calculator — never eval','Tool output is untrusted data'] },
+  { id:'media', layer:'stages', col:5, kind:'stage', label:'5 · media', sub:'images · video',
+    desc:'Local diffusion. Architecture is fingerprinted from the safetensors header, so single-file checkpoints load without you naming SDXL vs SD1.5 vs FLUX.',
+    cmd:'python -m persmodel.media --task image' },
+
+  { id:'torch', layer:'rt', col:1, kind:'rt', label:'torch · peft', sub:'bitsandbytes',
+    desc:'The training runtime. 4-bit NF4 quantisation and paged optimisers are what make an 8B fine-tune fit in 6 GB.' },
+  { id:'lcpp', layer:'rt', col:3, kind:'rt', label:'llama.cpp', sub:'C++ / CUDA',
+    desc:'Compiled from source with CUDA offload. Provides the converter, the quantiser and the inference runtime behind the agent.' },
+  { id:'diff', layer:'rt', col:5, kind:'rt', label:'diffusers', sub:'SDXL · AnimateDiff',
+    desc:'The media runtime, with VRAM-aware offload, VAE slicing and tiling chosen from the detected GPU.' },
+
+  { id:'yours', layer:'disk', col:0, kind:'store', label:'your folders', sub:'read in place',
+    desc:'Wherever your documents already are. Never copied into the project — only their paths are stored.' },
+  { id:'models', layer:'disk', col:1, kind:'store', label:'models/', sub:'fetched weights',
+    desc:'Base models downloaded by stage 0. Once a model is here, training and GGUF conversion never touch the network again.' },
+  { id:'data', layer:'disk', col:2, kind:'store', label:'data/', sub:'corpus · sources',
+    desc:'The chunked corpus and the list of source paths. Every chunk keeps its provenance, so the same file also works for RAG.' },
+  { id:'out', layer:'disk', col:4, kind:'store', label:'out/', sub:'adapters · gguf · media',
+    desc:'Everything the pipeline produces. The absolute path of each artefact is printed and pushed to the console when a stage finishes.' },
+
+  { id:'hf', x:506, y:790, w:180, h:44, kind:'net', label:'Hugging Face', sub:'external',
+    desc:'The only external system, and it is reachable from exactly one command. Offline is the default: HF_HUB_OFFLINE and TRANSFORMERS_OFFLINE are set before transformers is imported, and every from_pretrained call passes local_files_only.',
+    bullets:['Training and GGUF were verified with the endpoint pointed at a dead port','--allow-download lifts the seal for one run'] },
+];
+
+const EDGES = [
+  ['you','tui'], ['you','cli'],
+  ['tui','runner'], ['cli','runner'],
+  ['runner','fetch'], ['runner','ingest'], ['runner','finetune'], ['runner','gguf'],
+  ['runner','agent'], ['runner','media'],
+  ['sources','ingest'],
+  ['ingest','events','evt'], ['finetune','events','evt'], ['gguf','events','evt'],
+  ['events','tui','evt'],
+  ['fetch','hf','net'],
+  ['fetch','models'],
+  ['yours','ingest'], ['ingest','data'], ['data','finetune'],
+  ['models','finetune'], ['models','gguf'],
+  ['finetune','out'], ['out','gguf'], ['gguf','out'], ['out','agent'], ['media','out'],
+  ['finetune','torch'], ['gguf','lcpp'], ['agent','lcpp'], ['media','diff'],
+];
+
+const FILL = {
+  ui:    ['#7C6BF5','#A99BFF','#ffffff'],
+  stage: ['#161923','#313749','#E8EAF0'],
+  store: ['#0E1A17','#34D399','#34D399'],
+  net:   ['#2A1414','#F4685F','#F4685F'],
+  cyan:  ['#0E2A33','#22D3EE','#22D3EE'],
+  rt:    ['#12161F','#2A3040','#9BA3B4'],
+};
+
+/* ──────────────────────────────── layout ─────────────────────────────── */
+const COL_X = i => 60 + i * (W + 24);
+const byId = new Map();
+for (const n of NODES) {
+  if (n.layer) {
+    const L = LAYERS.find(l => l.id === n.layer);
+    n.x = COL_X(n.col); n.y = L.y + 30; n.w = W; n.h = H;
+  }
+  byId.set(n.id, n);
+}
+const BOUNDS = { w: COL_X(5) + W + 60, h: 880 };
+
+/* ─────────────────────────────── rendering ───────────────────────────── */
+const SVGNS = 'http://www.w3.org/2000/svg';
+const el = (tag, attrs = {}, parent) => {
+  const e = document.createElementNS(SVGNS, tag);
+  for (const [k, v] of Object.entries(attrs)) e.setAttribute(k, v);
+  if (parent) parent.appendChild(e);
+  return e;
+};
+
+const gLayers = document.getElementById('layers');
+const gEdges  = document.getElementById('edges');
+const gNodes  = document.getElementById('nodes');
+
+for (const L of LAYERS) {
+  const g = el('g', { class: 'layer' }, gLayers);
+  el('rect', { x: 36, y: L.y, width: BOUNDS.w - 72, height: L.h }, g);
+  const t = el('text', { x: 50, y: L.y + 17 }, g);
+  t.textContent = L.label;
+}
+
+/** Edge routed as a cubic curve between the nearest faces of two boxes. */
+function path(a, b) {
+  const ax = a.x + a.w / 2, ay = a.y + a.h / 2;
+  const bx = b.x + b.w / 2, by = b.y + b.h / 2;
+  const down = by > ay;
+  const y1 = down ? a.y + a.h : a.y;
+  const y2 = down ? b.y : b.y + b.h;
+  const dy = Math.abs(y2 - y1);
+  const k = Math.max(26, Math.min(dy * 0.55, 70));
+  if (dy < 6) {                                  // same row: bow sideways
+    const mid = (ay + by) / 2 - 46;
+    return `M ${ax} ${a.y} C ${ax} ${mid}, ${bx} ${mid}, ${bx} ${b.y}`;
+  }
+  return `M ${ax} ${y1} C ${ax} ${y1 + (down ? k : -k)}, ${bx} ${y2 - (down ? k : -k)}, ${bx} ${y2}`;
+}
+
+const edgeEls = [];
+for (const [from, to, kind] of EDGES) {
+  const a = byId.get(from), b = byId.get(to);
+  if (!a || !b) { console.warn('unknown edge', from, to); continue; }
+  const p = el('path', { class: 'edge' + (kind ? ' ' + kind : ''), d: path(a, b) }, gEdges);
+  edgeEls.push({ el: p, from, to });
+}
+// label the one edge that leaves the machine
+{
+  const a = byId.get('fetch'), b = byId.get('hf');
+  const t = el('text', {
+    class: 'edge-label',
+    x: (a.x + a.w / 2 + b.x + b.w / 2) / 2 + 8,
+    y: (a.y + a.h + b.y) / 2,
+  }, gEdges);
+  t.textContent = 'the only socket';
+}
+
+const nodeEls = new Map();
+for (const n of NODES) {
+  const [fill, stroke, fg] = FILL[n.kind] || FILL.stage;
+  const g = el('g', { class: 'node', tabindex: '0', role: 'button',
+                      'aria-label': n.label + ' — ' + (n.sub || '') }, gNodes);
+  el('rect', { x: n.x, y: n.y, width: n.w, height: n.h, fill, stroke }, g);
+  const label = el('text', { x: n.x + n.w / 2, y: n.y + (n.sub ? n.h / 2 - 7 : n.h / 2),
+                             fill: fg, 'text-anchor': 'middle' }, g);
+  label.textContent = n.label;
+  if (n.sub) {
+    const sub = el('text', { class: 'sub', x: n.x + n.w / 2, y: n.y + n.h / 2 + 10,
+                             'text-anchor': 'middle' }, g);
+    sub.textContent = n.sub;
+  }
+  g.addEventListener('click', () => select(n.id));
+  g.addEventListener('keydown', e => {
+    if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); select(n.id); }
+  });
+  nodeEls.set(n.id, g);
+}
+
+/* ─────────────────────────────── selection ───────────────────────────── */
+const P = {
+  title: document.getElementById('p-title'),
+  kind:  document.getElementById('p-kind'),
+  desc:  document.getElementById('p-desc'),
+  body:  document.getElementById('p-body'),
+};
+const KIND_WORD = { ui:'interface', stage:'stage', store:'on disk',
+                    net:'network', cyan:'plumbing', rt:'runtime' };
+let selected = null;
+
+function esc(s){ return String(s).replace(/[&<>]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;'}[c])); }
+
+function select(id) {
+  if (selected === id) return clear();
+  selected = id;
+  const n = byId.get(id);
+  const touching = new Set([id]);
+  for (const e of edgeEls) {
+    const hot = e.from === id || e.to === id;
+    e.el.classList.toggle('hot', hot);
+    e.el.classList.toggle('dim', !hot);
+    if (hot) { touching.add(e.from); touching.add(e.to); }
+  }
+  for (const [nid, g] of nodeEls) {
+    g.classList.toggle('dim', !touching.has(nid));
+    g.classList.toggle('sel', nid === id);
+  }
+
+  P.title.textContent = n.label;
+  P.kind.textContent = KIND_WORD[n.kind] || n.kind;
+  P.desc.textContent = n.desc || '';
+  let html = '';
+  if (n.cmd) html += `<code class="cmd">${esc(n.cmd)}</code>`;
+  if (n.io) {
+    html += '<dl class="io">' + n.io.map(([k, v]) =>
+      `<dt>${esc(k)}</dt><dd>${esc(v)}</dd>`).join('') + '</dl>';
+  }
+  if (n.bullets) {
+    html += '<ul>' + n.bullets.map(b => `<li>${esc(b)}</li>`).join('') + '</ul>';
+  }
+  P.body.innerHTML = html;
+}
+
+function clear() {
+  selected = null;
+  for (const e of edgeEls) e.el.classList.remove('hot', 'dim');
+  for (const [, g] of nodeEls) g.classList.remove('dim', 'sel');
+  P.title.textContent = 'persmodel';
+  P.kind.textContent = 'overview';
+  P.desc.textContent = 'Click any node to see what it does, what it reads and writes, and the command that drives it. Drag to pan, scroll to zoom.';
+  P.body.innerHTML = '';
+}
+
+/* ────────────────────────────── pan & zoom ───────────────────────────── */
+const stage = document.getElementById('stage');
+const svg = document.getElementById('svg');
+const viewport = document.getElementById('viewport');
+let scale = 1, tx = 0, ty = 0;
+
+function apply() {
+  viewport.setAttribute('transform', `translate(${tx} ${ty}) scale(${scale})`);
+}
+function fit() {
+  const r = stage.getBoundingClientRect();
+  const pad = 32;
+  scale = Math.min((r.width - pad * 2) / BOUNDS.w, (r.height - pad * 2) / BOUNDS.h);
+  scale = Math.max(0.15, Math.min(scale, 1.6));
+  tx = (r.width - BOUNDS.w * scale) / 2;
+  ty = (r.height - BOUNDS.h * scale) / 2;
+  apply();
+}
+function zoomAt(factor, cx, cy) {
+  const next = Math.max(0.2, Math.min(3, scale * factor));
+  // keep the point under the cursor fixed
+  tx = cx - (cx - tx) * (next / scale);
+  ty = cy - (cy - ty) * (next / scale);
+  scale = next;
+  apply();
+}
+
+stage.addEventListener('wheel', e => {
+  e.preventDefault();
+  const r = stage.getBoundingClientRect();
+  zoomAt(e.deltaY < 0 ? 1.12 : 1 / 1.12, e.clientX - r.left, e.clientY - r.top);
+}, { passive: false });
+
+let drag = null;
+stage.addEventListener('pointerdown', e => {
+  if (e.target.closest('.node') || e.target.closest('button')) return;
+  drag = { x: e.clientX - tx, y: e.clientY - ty, id: e.pointerId };
+  stage.classList.add('dragging');
+  stage.setPointerCapture(e.pointerId);
+});
+stage.addEventListener('pointermove', e => {
+  if (!drag || e.pointerId !== drag.id) return;
+  tx = e.clientX - drag.x; ty = e.clientY - drag.y; apply();
+});
+const endDrag = () => { drag = null; stage.classList.remove('dragging'); };
+stage.addEventListener('pointerup', endDrag);
+stage.addEventListener('pointercancel', endDrag);
+stage.addEventListener('click', e => { if (e.target === svg) clear(); });
+
+document.getElementById('zin').onclick = () => {
+  const r = stage.getBoundingClientRect(); zoomAt(1.2, r.width / 2, r.height / 2);
+};
+document.getElementById('zout').onclick = () => {
+  const r = stage.getBoundingClientRect(); zoomAt(1 / 1.2, r.width / 2, r.height / 2);
+};
+document.getElementById('fit').onclick = fit;
+document.getElementById('reset').onclick = () => { clear(); fit(); };
+
+addEventListener('keydown', e => {
+  if (e.target.tagName === 'INPUT') return;
+  const r = stage.getBoundingClientRect();
+  if (e.key === '+' || e.key === '=') zoomAt(1.2, r.width / 2, r.height / 2);
+  else if (e.key === '-' || e.key === '_') zoomAt(1 / 1.2, r.width / 2, r.height / 2);
+  else if (e.key === '0') { clear(); fit(); }
+  else if (e.key.toLowerCase() === 'f') fit();
+  else if (e.key === 'Escape') clear();
+});
+
+// The first fit can run before the browser has settled layout, which leaves
+// the diagram undersized; observe the stage instead of trusting one shot.
+let fitQueued = false;
+function scheduleFit() {
+  if (fitQueued) return;
+  fitQueued = true;
+  requestAnimationFrame(() => { fitQueued = false; if (!drag) fit(); });
+}
+new ResizeObserver(scheduleFit).observe(stage);
+addEventListener('resize', scheduleFit);
+scheduleFit();
+fit();
+})();
+</script>
+</body>
+</html>

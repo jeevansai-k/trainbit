@@ -1,0 +1,5 @@
+# Terminal console (persmodel.tui). Install after requirements/core.txt:
+#   pip install -r requirements/tui.txt
+#
+# Then launch with:  python -m persmodel
+textual>=0.80

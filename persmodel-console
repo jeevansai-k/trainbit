@@ -1,0 +1,18 @@
+#!/usr/bin/env bash
+# Launch the persmodel console with the project's own interpreter, whether or
+# not the virtualenv is activated and regardless of the current directory.
+set -Eeuo pipefail
+HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+
+PY="$HERE/.venv/bin/python"
+if [[ ! -x "$PY" ]]; then
+    PY="$(command -v python3 || true)"
+fi
+if [[ -z "$PY" ]]; then
+    echo "No python3 found on PATH." >&2
+    exit 1
+fi
+
+# PYTHONPATH covers the case where the package was never pip-installed.
+export PYTHONPATH="$HERE${PYTHONPATH:+:$PYTHONPATH}"
+exec "$PY" -m persmodel "$@"

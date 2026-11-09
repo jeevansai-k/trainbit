@@ -1,0 +1,11 @@
+# Extra deps pulled in by llama.cpp's convert_hf_to_gguf.py and by the
+# local inference / agent runtime.
+numpy>=1.26.0
+sentencepiece>=0.2.0
+transformers>=4.45.0
+gguf>=0.10.0
+protobuf>=4.25.0
+
+# Inference runtime. Build WITH CUDA offload:
+#   CMAKE_ARGS="-DGGML_CUDA=on" pip install llama-cpp-python --no-cache-dir
+llama-cpp-python>=0.3.2

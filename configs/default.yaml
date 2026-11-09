@@ -1,0 +1,98 @@
+# persmodel pipeline configuration.
+#
+# Every stage reads its own section; keys mirror the CLI flags with dashes or
+# underscores. Precedence is:  command line  >  this file  >  built-in default.
+#
+#   python -m persmodel.ingest --config configs/default.yaml -i data/raw
+#
+# The values below are tuned for a ~6 GB laptop GPU (RTX 3050/4050 class).
+# Comments marked [24GB+] show what to change on a workstation card.
+
+common:
+  verbose: false
+
+# --------------------------------------------------------------------------- #
+ingest:
+  out: data/processed/corpus.jsonl
+  format: both              # text | chat | both
+  chunk-tokens: 1024        # [24GB+] 4096 if you plan to train long-context
+  overlap: 128
+  min-tokens: 48
+  val-split: 0.02
+  redact: false             # true masks emails/phones/cards before writing
+  dedup: true
+  strip-boilerplate: true
+  workers: 4
+  # Point this at the base model so chunk sizes are token-exact:
+  # tokenizer: unsloth/Llama-3.2-3B-Instruct
+
+# --------------------------------------------------------------------------- #
+finetune:
+  base-model: unsloth/Llama-3.2-3B-Instruct
+  algorithm: auto           # auto | qlora | lora | dora | rslora | adalora | full
+  # Uncensored / low-refusal alternatives (all public HF repos):
+  #   cognitivecomputations/dolphin-2.9.4-llama3.1-8b
+  #   NousResearch/Hermes-3-Llama-3.1-8B
+  #   mistralai/Mistral-7B-v0.3            (base, no instruction tuning)
+  backend: auto             # auto | unsloth | hf
+  load-in-4bit: true
+  max-seq-len: 4096         # [24GB+] 16384 or 32768
+  rope-scaling: none        # none | linear | dynamic | yarn | longrope
+  # rope-factor: 4.0        # defaults to max-seq-len / native context
+  lora-r: 32
+  lora-alpha: 64
+  lora-dropout: 0.0
+  times: 2                  # how many times to train on the whole dataset
+  batch-size: 1
+  grad-accum: 16            # [24GB+] batch-size 4, grad-accum 4
+  optim: auto               # auto | paged_adamw_8bit | adamw_torch | adafactor | rmsprop | adagrad | sgd
+  # lr: 0.0002              # leave unset to use the optimiser's own default
+  lr-scheduler: cosine
+  warmup-ratio: 0.03
+  packing: true
+  gradient-checkpointing: true
+  logging-steps: 5
+  save-steps: 200
+  output: out/adapters/personal-v1
+  seed: 3407
+
+# --------------------------------------------------------------------------- #
+gguf:
+  out-dir: out/gguf
+  quant: [Q4_K_M]           # add Q5_K_M, Q6_K, Q8_0 to emit several at once
+  outtype: f16
+  llama-cpp-dir: vendor/llama.cpp
+  keep-f16: false
+  n-gpu-layers: 999
+  test: true
+
+# --------------------------------------------------------------------------- #
+agent:
+  ctx: 8192                 # must not exceed the trained/scaled context
+  n-batch: 512
+  temp: 0.6
+  max-tokens: 768
+  mode: grammar             # grammar | native
+  max-steps: 8
+  workspace: .
+  allow-write: false
+  allow-network: false
+  allow-shell: false
+  # Match a *linear* RoPE fine-tune at inference (factor 4 -> 0.25):
+  # rope-freq-scale: 0.25
+
+# --------------------------------------------------------------------------- #
+media:
+  out-dir: out/media
+  task: image
+  steps: 30
+  cfg: 6.0
+  size: 768x768             # [24GB+] 1024x1024 or 1344x768
+  n: 1
+  scheduler: dpmpp_2m_k
+  memory: auto              # auto | tiny | small | mid | large
+  safety-checker: keep      # 'off' removes the NSFW filter where one exists
+  video-arch: animatediff   # cogvideox needs ~12 GB+ even with offload
+  frames: 16
+  fps: 8
+  video-format: mp4

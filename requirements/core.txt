@@ -1,0 +1,19 @@
+# Core: shared by every stage (ingestion, agent, orchestration).
+# Install:  pip install -r requirements/core.txt
+rich>=13.7.0
+tqdm>=4.66.0
+PyYAML>=6.0.1
+orjson>=3.10.0
+
+# --- Document parsing (stage 1) -------------------------------------------
+PyMuPDF>=1.24.0          # fast, layout-aware PDF text extraction (import: fitz)
+pypdf>=4.2.0             # pure-python PDF fallback
+python-docx>=1.1.2       # .docx
+EbookLib>=0.18           # .epub
+beautifulsoup4>=4.12.3   # EPUB/HTML tag stripping
+lxml>=5.2.0              # fast parser backend for bs4
+chardet>=5.2.0           # encoding sniffing for stubborn .txt files
+
+# --- Tokenizer used for exact chunk sizing (no torch required) ------------
+transformers>=4.45.0
+sentencepiece>=0.2.0

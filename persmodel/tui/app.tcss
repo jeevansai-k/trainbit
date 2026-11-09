@@ -1,0 +1,232 @@
+/* ═══════════════════════════════════════════════════════════════════════════
+   persmodel console — terminal stylesheet
+   Palette from design-system/persmodel-console/MASTER.md
+   OLED base, violet primary, cyan for data, green/amber/red for state.
+   ═══════════════════════════════════════════════════════════════════════════ */
+
+$bg:       #08090D;
+$surface:  #0F1117;
+$surface2: #161923;
+$border:   #232735;
+$borderhi: #313749;
+$text:     #E8EAF0;
+$muted:    #9BA3B4;
+$dim:      #7E8698;
+$accent:   #7C6BF5;
+$accenthi: #A99BFF;
+$cyan:     #22D3EE;
+$ok:       #34D399;
+$warn:     #F5B544;
+$err:      #F4685F;
+
+Screen {
+    background: $bg;
+    color: $text;
+    layers: base overlay;
+}
+
+/* ── top bar ───────────────────────────────────────────────────────────── */
+#topbar {
+    height: 1;
+    background: $bg;
+    color: $dim;
+    padding: 0 1;
+}
+
+/* ── layout ────────────────────────────────────────────────────────────── */
+#main {
+    height: 1fr;
+}
+#left {
+    width: 38;
+    min-width: 30;
+    height: 1fr;
+    padding: 0 0 0 1;
+}
+#right {
+    width: 1fr;
+    height: 1fr;
+    padding: 0 1 0 1;
+}
+
+/* ── panels ────────────────────────────────────────────────────────────── */
+.panel {
+    border: round $border;
+    border-title-color: $muted;
+    border-title-style: bold;
+    border-subtitle-color: $dim;
+    background: $surface;
+    padding: 0 1;
+    margin: 0 0 1 0;
+}
+.panel:focus-within {
+    border: round $accent;
+    border-title-color: $accenthi;
+}
+
+#p-sources    { height: 9; }
+#p-params     { height: 23; }
+#p-hardware   { height: 7; }
+#p-pipeline   { height: 6; }
+#p-operation  { height: 6; }
+#topbar       { background: $surface; }
+#p-output     { height: 1fr; min-height: 8; }
+
+/* ── source list ───────────────────────────────────────────────────────── */
+#sourcelist { height: 1fr; }
+#sourcefoot { height: 1; color: $dim; }
+
+/* ── parameters ────────────────────────────────────────────────────────── */
+/* One row per field: seven bordered 3-row inputs would push the hardware
+   panel off a normal 40-row terminal. */
+.field-row   { height: 1; margin: 0 0 1 0; }
+.field-label { width: 12; color: $dim; height: 1; }
+#f-algo-row  { margin: 0; }
+#f-algo-note { height: 2; margin: 0 0 1 0; color: $dim; }
+Input {
+    background: $bg;
+    border: none;
+    color: $text;
+    height: 1;
+    padding: 0 1;
+    width: 1fr;
+}
+Input:focus { background: $surface2; color: $accenthi; }
+Select { height: 1; width: 1fr; }
+Select > SelectCurrent {
+    background: $bg;
+    border: none;
+    color: $text;
+    height: 1;
+    padding: 0 1;
+}
+Select:focus > SelectCurrent { background: $surface2; color: $accenthi; }
+SelectOverlay {
+    background: $surface2;
+    border: round $accent;
+}
+Switch {
+    background: $bg;
+    border: none;
+    height: 1;
+    width: 8;
+    padding: 0;
+}
+Switch > .switch--slider { color: $border; background: $bg; }
+Switch.-on > .switch--slider { color: $accent; }
+Switch:focus > .switch--slider { color: $accenthi; }
+
+/* ── output pane ───────────────────────────────────────────────────────── */
+#output {
+    background: $bg;
+    color: $muted;
+    scrollbar-size-vertical: 1;
+    scrollbar-color: $borderhi;
+    scrollbar-background: $bg;
+}
+
+/* ── footer ────────────────────────────────────────────────────────────── */
+Footer {
+    background: $surface;
+    color: $dim;
+}
+Footer > .footer-key--key {
+    background: $surface;
+    color: $accenthi;
+    text-style: bold;
+}
+Footer > .footer-key--description {
+    background: $surface;
+    color: $dim;
+}
+
+/* ── modals ────────────────────────────────────────────────────────────── */
+ModalScreen { align: center middle; background: $bg 70%; }
+
+#picker {
+    width: 80%;
+    max-width: 96;
+    height: 80%;
+    max-height: 34;
+    background: $surface;
+    border: round $borderhi;
+    padding: 1 2;
+}
+#picker-title  { color: $text; text-style: bold; }
+#picker-hint   { color: $dim; margin: 0 0 1 0; }
+#picker-shortcuts { height: 3; margin: 0 0 1 0; }
+#picker-tree {
+    height: 1fr;
+    background: $bg;
+    border: round $border;
+    padding: 0 1;
+}
+#picker-tree > .directory-tree--folder { color: $cyan; }
+#picker-tree > .directory-tree--file   { color: $dim; }
+#picker-tree:focus > .tree--cursor {
+    background: $accent;
+    color: $bg;
+    text-style: bold;
+}
+#picker-path {
+    height: 1;
+    color: $muted;
+    margin: 1 0 0 0;
+}
+#picker-actions { height: 3; align-horizontal: right; }
+
+#confirm {
+    width: 56;
+    height: auto;
+    background: $surface;
+    border: round $err;
+    padding: 1 2;
+}
+#confirm-q { color: $text; text-style: bold; }
+#confirm-d { color: $dim; margin: 1 0 0 0; }
+#confirm-actions { height: 3; align-horizontal: right; margin: 1 0 0 0; }
+
+#help {
+    width: 70;
+    height: 80%;
+    max-height: 30;
+    background: $surface;
+    border: round $accent;
+    padding: 1 2;
+}
+#help-title { color: $accenthi; text-style: bold; margin: 0 0 1 0; }
+#help-body  { color: $muted; }
+#help-foot  { color: $dim; margin: 1 0 0 0; }
+
+/* ── buttons ───────────────────────────────────────────────────────────── */
+Button {
+    height: 3;
+    min-width: 10;
+    border: round $borderhi;
+    background: $surface2;
+    color: $text;
+    margin: 0 1 0 0;
+}
+Button:hover  { background: $borderhi; }
+Button:focus  { border: round $accent; text-style: bold; }
+Button.-primary {
+    background: $accent;
+    color: $bg;
+    border: round $accent;
+}
+Button.-error {
+    background: $err;
+    color: $bg;
+    border: round $err;
+}
+Button.ghost { background: $surface; color: $muted; }
+Button.shortcut {
+    min-width: 8;
+    height: 3;
+    background: $bg;
+    color: $muted;
+    border: round $border;
+}
+Button.shortcut:focus { border: round $cyan; color: $cyan; }
+
+Tooltip { background: $surface2; color: $text; border: round $borderhi; }

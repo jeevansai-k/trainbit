@@ -1,0 +1,68 @@
+# ---------------------------------------------------------------------------
+# persmodel - what never goes to GitHub
+#
+# Two rules decide everything here:
+#   1. Anything derived from YOUR documents is private.
+#   2. Anything that can be re-downloaded or rebuilt is not source code.
+#
+# NOTE: git only treats '#' as a comment at the START of a line.
+# Never put a trailing comment after a pattern - it becomes part of the
+# pattern and silently stops matching.
+# ---------------------------------------------------------------------------
+
+# --- PRIVATE: your data and anything made from it --------------------------
+# data/      sources.json = paths to your private files
+#            corpus*.jsonl = the actual text of your documents
+# out/       trained adapters and GGUFs = your data, memorised
+# logs/      run logs quote filenames from your machine
+data/
+out/
+logs/
+
+# --- BULK: re-downloadable or rebuildable ----------------------------------
+# models/    base weights - re-fetch with `python -m persmodel.fetch`
+# vendor/    llama.cpp - a nested git clone; rebuild with
+#            scripts/build_llama_cpp.sh
+# .venv/     virtualenv - rebuild with scripts/bootstrap.sh
+models/
+vendor/
+.venv/
+venv/
+env/
+
+# --- Weight files, wherever they land --------------------------------------
+*.gguf
+*.safetensors
+*.bin
+*.pt
+*.pth
+*.ckpt
+*.onnx
+
+# --- Secrets (none exist today - this keeps it that way) -------------------
+.env
+.env.*
+*.pem
+*.key
+.hf_token
+token.json
+credentials.json
+secrets.yaml
+
+# --- Python build artefacts ------------------------------------------------
+__pycache__/
+*.py[cod]
+*.egg-info/
+build/
+dist/
+.eggs/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+
+# --- Editor / OS noise -----------------------------------------------------
+.vscode/
+.idea/
+*.swp
+.DS_Store
+Thumbs.db

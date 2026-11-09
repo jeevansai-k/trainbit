@@ -1,0 +1,25 @@
+[project]
+name = "persmodel"
+version = "1.0.0"
+description = "Local personal-LLM pipeline: documents to a fine-tuned, quantised, tool-using model."
+requires-python = ">=3.10"
+dependencies = ["rich>=13.7", "PyYAML>=6.0.1"]
+
+[project.optional-dependencies]
+tui = ["textual>=0.80"]
+
+[project.scripts]
+# Must be __main__, not tui.app: that is where --check and the
+# missing-dependency guidance live. Pointing straight at the app
+# bypasses both, so `persmodel --check` would just launch the TUI.
+persmodel = "persmodel.__main__:main"
+
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[tool.setuptools.packages.find]
+include = ["persmodel*"]
+
+[tool.setuptools.package-data]
+"persmodel.tui" = ["*.tcss"]

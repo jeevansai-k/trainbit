@@ -1,0 +1,20 @@
+# Fine-tuning stage. Install AFTER core.txt, and AFTER installing torch for
+# your CUDA version, e.g.:
+#   pip install torch --index-url https://download.pytorch.org/whl/cu124
+#
+#   pip install -r requirements/train.txt
+torch>=2.4.0
+transformers>=4.45.0
+accelerate>=0.34.0
+peft>=0.13.0
+datasets>=3.0.0
+bitsandbytes>=0.44.0     # 4-bit NF4 quantisation + paged optimisers
+safetensors>=0.4.5
+sentencepiece>=0.2.0
+protobuf>=4.25.0
+scipy>=1.13.0
+
+# Optional but strongly recommended (2x faster, ~40% less VRAM on Ampere+):
+#   pip install "unsloth[cu124-torch240] @ git+https://github.com/unslothai/unsloth.git"
+# Optional (needs nvcc + ~10 min compile; Ampere/Ada only):
+#   pip install flash-attn --no-build-isolation

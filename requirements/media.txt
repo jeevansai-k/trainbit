@@ -1,0 +1,16 @@
+# Image + video generation stage. Install AFTER torch.
+diffusers>=0.31.0
+transformers>=4.45.0
+accelerate>=0.34.0
+safetensors>=0.4.5
+peft>=0.13.0             # required by diffusers for LoRA loading
+Pillow>=10.4.0
+imageio>=2.35.0
+imageio-ffmpeg>=0.5.1    # mp4 muxing for export_to_video
+opencv-python-headless>=4.10.0
+sentencepiece>=0.2.0     # T5 tokenizer (FLUX / CogVideoX)
+protobuf>=4.25.0
+
+# Optional:
+#   pip install xformers          # memory-efficient attention (match torch build)
+#   pip install bitsandbytes      # 4-bit T5/transformer for FLUX on small VRAM
