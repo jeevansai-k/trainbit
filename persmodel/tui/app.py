@@ -26,6 +26,7 @@ from textual.containers import Horizontal, Vertical, VerticalScroll
 from textual.message import Message
 from textual.widgets import Footer, Input, RichLog, Select, Static, Switch
 
+from persmodel import fetch
 from persmodel import sources as src
 from persmodel.common import GPUInfo, gpu_telemetry, is_offline, vram_profile
 from persmodel.finetune import ALGORITHMS, AUTO_BLURB, OPTIMIZERS, SUGGESTED_BASES
@@ -281,16 +282,33 @@ class PersmodelApp(App[None]):
         self.run_worker(self._poll_gpus, thread=True, exclusive=True, group="gpus", exit_on_error=False)
 
     def _poll_gpus(self) -> None:
-        self._from_thread(self._show_gpus, gpu_telemetry())
+        # Only needed once, and it walks models/ - so here, off the UI thread.
+        usable = None if self.base_suggested else fetch.list_usable()
+        self._from_thread(self._show_gpus, gpu_telemetry(), usable)
 
     def _from_thread(self, callback: Any, *args: Any) -> None:
         with contextlib.suppress(RuntimeError):  # the app closed mid-poll
             self.call_from_thread(callback, *args)
 
-    def _show_gpus(self, gpus: list[GPUInfo]) -> None:
+    def _show_gpus(self, gpus: list[GPUInfo], usable: list[str] | None = None) -> None:
         block = self.query_one("#hw-stats", StatBlock)
         gauge = self.query_one("#vram-gauge", Gauge)
         spark = self.query_one("#vram-spark", Sparkline)
+        strongest = max(gpus, key=lambda g: g.total_gb) if gpus else None
+
+        if not self.base_suggested and usable is not None:
+            # Only ever replaces the untouched starting value. The tier's
+            # suggestion is useless if it is not on disk: training runs
+            # offline, so prefer a model that is actually there.
+            self.base_suggested = True
+            field = self.query_one("#f-base", Input)
+            if field.value == DEFAULT_BASE:
+                # No GPU means CPU training: suggest the smallest tier's model.
+                suggestion = SUGGESTED_BASES[vram_profile(strongest) if strongest else "tiny"]
+                if suggestion not in usable and usable:
+                    suggestion = usable[0]
+                    self.log_line(f"base model set to {suggestion}, the one ready on this disk", "dim")
+                field.value = suggestion
 
         if not gpus:
             gauge.update(Text("no CUDA device detected", style=C["dim"]))
@@ -298,15 +316,8 @@ class PersmodelApp(App[None]):
             block.show([Stat("mode", "cpu only", C["warn"])])
             return
 
-        strongest = max(gpus, key=lambda g: g.total_gb)
         model = strongest.name.replace("NVIDIA GeForce ", "")
         self.gpu_label = model if len(gpus) == 1 else f"{len(gpus)} x {model}"
-        if not self.base_suggested:
-            # Only ever replaces the untouched starting value.
-            self.base_suggested = True
-            field = self.query_one("#f-base", Input)
-            if field.value == DEFAULT_BASE:
-                field.value = SUGGESTED_BASES[vram_profile(strongest)]
 
         total = sum(g.total_gb for g in gpus)
         free = sum(g.free_gb for g in gpus)
