@@ -2,4 +2,4 @@
 #   pip install -r requirements/tui.txt
 #
 # Then launch with:  python -m persmodel
-textual>=0.80
+textual>=8.2

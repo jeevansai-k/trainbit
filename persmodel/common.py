@@ -41,12 +41,16 @@ from rich.progress import (
     TimeRemainingColumn,
 )
 from rich.table import Table
+from rich.text import Text
 
 # --------------------------------------------------------------------------- #
 # Console / logging
 # --------------------------------------------------------------------------- #
 
-console = Console(stderr=False, highlight=False, soft_wrap=False)
+#: In a multi-GPU run every extra process stays quiet; rank 0 speaks for all.
+RANK = int(os.environ.get("RANK", "0") or 0)
+
+console = Console(stderr=False, highlight=False, soft_wrap=False, quiet=RANK > 0)
 err_console = Console(stderr=True, highlight=False)
 
 LOG = logging.getLogger("persmodel")
@@ -64,7 +68,8 @@ class DependencyError(PipelineError):
 
 def setup_logging(verbose: bool = False, logfile: str | Path | None = None) -> None:
     """Configure root logging once, with rich formatting + optional file sink."""
-    level = logging.DEBUG if verbose else logging.INFO
+    level = logging.ERROR if RANK > 0 else logging.DEBUG if verbose else logging.INFO
+    logfile = None if RANK > 0 else logfile
     handlers: list[logging.Handler] = [
         RichHandler(
             console=err_console,
@@ -225,22 +230,49 @@ def gpu_info() -> list[GPUInfo]:
         except Exception as exc:  # pragma: no cover
             LOG.debug("torch CUDA probe failed: %s", exc)
 
+    return gpu_telemetry()
+
+
+def gpu_telemetry() -> list[GPUInfo]:
+    """Read GPU state from ``nvidia-smi`` alone, never through torch.
+
+    The console polls this for as long as it is open. Asking torch instead
+    would make it hold a CUDA context: VRAM taken from training on a small
+    card, and a laptop's discrete GPU that can never go to sleep.
+    """
     smi = shutil.which("nvidia-smi")
-    if smi:
-        try:
-            out = subprocess.run(
-                [smi, "--query-gpu=index,name,memory.total,memory.free",
-                 "--format=csv,noheader,nounits"],
-                capture_output=True, text=True, timeout=15, check=True,
-            ).stdout
-            for line in out.strip().splitlines():
-                idx, name, total, free = (p.strip() for p in line.split(",", 3))
-                gpus.append(
-                    GPUInfo(int(idx), name, float(total) / 1024, float(free) / 1024, None)
-                )
-        except Exception as exc:  # pragma: no cover
-            LOG.debug("nvidia-smi probe failed: %s", exc)
-    return gpus
+    if not smi:
+        return []
+    try:
+        out = subprocess.run(
+            [smi, "--query-gpu=index,name,memory.total,memory.free",
+             "--format=csv,noheader,nounits"],
+            capture_output=True, text=True, timeout=5, check=True,
+        ).stdout
+        gpus = []
+        for line in out.strip().splitlines():
+            idx, name, total, free = (p.strip() for p in line.split(",", 3))
+            gpus.append(GPUInfo(int(idx), name, float(total) / 1024, float(free) / 1024, None))
+        return gpus
+    except Exception as exc:  # pragma: no cover
+        LOG.debug("nvidia-smi probe failed: %s", exc)
+        return []
+
+
+def gpu_temperatures() -> list[int]:
+    """Current temperature of every GPU in degrees C; empty if unreadable."""
+    smi = shutil.which("nvidia-smi")
+    if not smi:
+        return []
+    try:
+        out = subprocess.run(
+            [smi, "--query-gpu=temperature.gpu", "--format=csv,noheader,nounits"],
+            capture_output=True, text=True, timeout=5, check=True,
+        ).stdout
+        return [int(float(v)) for v in out.split() if v.strip()]
+    except Exception as exc:  # pragma: no cover
+        LOG.debug("temperature probe failed: %s", exc)
+        return []
 
 
 def primary_gpu() -> GPUInfo | None:
@@ -255,7 +287,8 @@ VRAM_PROFILES = {
     "tiny":  dict(label="<= 8 GB VRAM",    max_gb=8.5),
     "small": dict(label="8-16 GB VRAM",    max_gb=16.5),
     "mid":   dict(label="16-32 GB VRAM",   max_gb=32.5),
-    "large": dict(label="> 32 GB VRAM",    max_gb=float("inf")),
+    "large": dict(label="32-64 GB VRAM",   max_gb=64.5),
+    "huge":  dict(label="> 64 GB VRAM",    max_gb=float("inf")),
 }
 
 
@@ -268,13 +301,15 @@ def vram_profile(gpu: GPUInfo | None = None) -> str:
     for key in ("tiny", "small", "mid", "large"):
         if total <= VRAM_PROFILES[key]["max_gb"]:
             return key
-    return "large"
+    return "huge"
 
 
-def print_environment() -> str:
+def print_environment(*, show: bool = True) -> str:
     """Render a hardware/software summary table; return the profile key."""
     gpus = gpu_info()
-    profile = vram_profile(gpus[0] if gpus else None)
+    profile = vram_profile(max(gpus, key=lambda g: g.total_gb) if gpus else None)
+    if not show:
+        return "cpu" if gpus and gpus[0].capability is None else profile
 
     table = Table(show_header=False, box=None, pad_edge=False)
     table.add_column(style="dim", justify="right")
@@ -293,6 +328,11 @@ def print_environment() -> str:
             )
     else:
         table.add_row("gpu", "[yellow]none detected - CPU fallback[/yellow]")
+    if torch is not None and gpus and gpus[0].capability is None:
+        # nvidia-smi can see the card but torch cannot use it, so the card's
+        # size says nothing about what this run can actually do.
+        profile = "cpu"
+        table.add_row("warning", "[yellow]torch cannot use this GPU - running on the CPU[/yellow]")
     table.add_row("profile", f"{profile} ({VRAM_PROFILES[profile]['label']})")
     console.print(table)
     return profile
@@ -319,8 +359,9 @@ def gpu_mem_str() -> str:
     try:
         if not torch.cuda.is_available():
             return "cpu"
-        used = torch.cuda.max_memory_allocated() / 2**30
-        total = torch.cuda.get_device_properties(0).total_memory / 2**30
+        devices = range(torch.cuda.device_count())
+        used = sum(torch.cuda.max_memory_allocated(d) for d in devices) / 2**30
+        total = sum(torch.cuda.get_device_properties(d).total_memory for d in devices) / 2**30
         return f"{used:.1f}/{total:.0f}G"
     except Exception:
         return "-"
@@ -332,8 +373,8 @@ def gpu_mem_str() -> str:
 
 
 #: When PERSMODEL_JSON_PROGRESS=1, every stage additionally emits one-line
-#: JSON events on stdout ("@@PM {...}"). The web command centre parses these to
-#: drive real progress bars; the CLI experience is unchanged.
+#: JSON events on stdout ("@@PM {...}"). The console parses these to drive real
+#: progress bars; the CLI experience is unchanged.
 JSON_EVENTS = os.environ.get("PERSMODEL_JSON_PROGRESS") == "1"
 _EVENT_THROTTLE_S = 0.2
 _last_event: dict[str, float] = {}
@@ -369,6 +410,14 @@ def emit_event(kind: str, **fields: Any) -> None:
         pass
 
 
+def _plain(markup: str) -> str:
+    """Strip rich markup: the console shows event text literally."""
+    try:
+        return Text.from_markup(markup).plain
+    except Exception:
+        return markup
+
+
 class _EventProgress(Progress):
     """rich Progress that also mirrors its state onto the event channel."""
 
@@ -392,7 +441,7 @@ class _EventProgress(Progress):
             total=float(task.total) if task.total is not None else None,
             percent=(round(100 * task.completed / task.total, 2)
                      if task.total else None),
-            detail=str(task.fields.get("extra", "")),
+            detail=_plain(str(task.fields.get("extra", ""))),
             elapsed=round(task.elapsed or 0.0, 2),
             remaining=(round(task.time_remaining, 1)
                        if task.time_remaining is not None else None),
@@ -569,8 +618,10 @@ def explicit_cli_dests(parser: Any, argv: Sequence[str]) -> set[str]:
     for token in argv:
         if token.startswith("-"):
             name = token.split("=", 1)[0]
-            if name in lookup:
-                dests.add(lookup[name])
+            # argparse also accepts any unambiguous abbreviation of a flag.
+            matches = [name] if name in lookup else [o for o in lookup if o.startswith(name)]
+            if len(matches) == 1:
+                dests.add(lookup[matches[0]])
     return dests
 
 

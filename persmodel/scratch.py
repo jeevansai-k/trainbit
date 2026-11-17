@@ -53,9 +53,9 @@ SIZES: dict[str, dict[str, int]] = {
     "small": dict(hidden_size=512,  num_hidden_layers=8,  num_attention_heads=8,  intermediate_size=2048),
     "base":  dict(hidden_size=768,  num_hidden_layers=12, num_attention_heads=12, intermediate_size=3072),
     "large": dict(hidden_size=1024, num_hidden_layers=16, num_attention_heads=16, intermediate_size=4096),
+    "xlarge": dict(hidden_size=1536, num_hidden_layers=24, num_attention_heads=24, intermediate_size=6144),
+    "huge":  dict(hidden_size=2048, num_hidden_layers=32, num_attention_heads=32, intermediate_size=8192),
 }
-
-SPECIALS = ["<unk>", "<s>", "</s>", "<pad>"]
 
 
 def corpus_text(paths: Sequence[str], limit: int | None = None) -> Iterator[str]:
@@ -187,12 +187,12 @@ def build_parser() -> argparse.ArgumentParser:
         description="Create a new, untrained model ready to train on your data. No downloads.",
         formatter_class=argparse.ArgumentDefaultsHelpFormatter,
         epilog="Sizes:\n  " + "\n  ".join(
-            f"{k:<6} {v['hidden_size']}d x {v['num_hidden_layers']}L x {v['num_attention_heads']}H"
+            f"{k:<7} {v['hidden_size']}d x {v['num_hidden_layers']}L x {v['num_attention_heads']}H"
             for k, v in SIZES.items()
         ),
     )
     p.add_argument("--corpus", nargs="+", required=True,
-                   help="Corpus the tokenizer is built from (corpus.jsonl, or plain text files).")
+                   help="The corpus you will train on (corpus.jsonl, or plain text files).")
     p.add_argument("--out", "-o", default="models/scratch", help="Where to write the new model.")
     p.add_argument("--size", default="small", choices=list(SIZES))
     p.add_argument("--tokenizer", default=None,
@@ -201,7 +201,7 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--max-seq-len", type=int, default=2048, help="Context window to build in.")
     p.add_argument("--seed", type=int, default=3407)
     p.add_argument("--sample", type=int, default=None,
-                   help="Use only the first N corpus rows for tokenizer training.")
+                   help="Check only the first N corpus rows.")
     p.add_argument("--force", action="store_true", help="Overwrite an existing output directory.")
     p.add_argument("--verbose", "-v", action="store_true")
     return p
@@ -263,7 +263,7 @@ def run(argv: Sequence[str] | None = None) -> int:
         "train every parameter with [bold]--full[/bold]:\n"
         f"  [dim]python -m persmodel.finetune --dataset {args.corpus[0]} \\\n"
         f"      --base-model {out_dir} --full --no-4bit \\\n"
-        f"      --max-seq-len 512 --epochs 3 --lr 3e-4 --output out/adapters/scratch[/dim]\n"
+        f"      --max-seq-len 512 --times 3 --lr 3e-4 --output out/adapters/scratch[/dim]\n"
         "\n[green]Then convert it:[/green]\n"
         f"  [dim]python -m persmodel.gguf --model out/adapters/scratch --quant Q8_0[/dim]"
     )

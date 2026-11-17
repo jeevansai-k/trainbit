@@ -250,7 +250,7 @@ class SourceList(Static):
 
         for i, s in enumerate(sources):
             cursor = Text("▸" if i == selected else " ", style=C["accent"])
-            name = Text(s.get("name") or s["path"], style=C["text"] if not s.get("missing") else "err")
+            name = Text(s.get("name") or s["path"], style=C["text"] if not s.get("missing") else C["err"])
             path = Text(_shorten(s["path"], 34), style=C["dim"])
             count = (
                 Text("missing", style=C["err"])

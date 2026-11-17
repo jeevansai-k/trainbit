@@ -2,9 +2,11 @@
 
 from __future__ import annotations
 
+import contextlib
 from pathlib import Path
 from typing import Iterable
 
+from rich.text import Text
 from textual import on
 from textual.app import ComposeResult
 from textual.binding import Binding
@@ -77,13 +79,24 @@ class SourcePicker(ModalScreen[str | None]):
 
     def _show(self, path: Path) -> None:
         self._selected = path
+        # Text, not a string: a folder may be called "[2023] Photos".
+        self.query_one("#picker-path", Static).update(Text(f"{path}   ·   counting…"))
+        self.run_worker(lambda: self._count(path), thread=True, exclusive=True, exit_on_error=False)
+
+    def _count(self, path: Path) -> None:
+        """Runs off the UI: counting a whole drive can take minutes."""
         count = "—"
         try:
             stat = src.scan(path)
             count = f"{stat.files:,} document{'' if stat.files == 1 else 's'}"
         except Exception:
             pass
-        self.query_one("#picker-path", Static).update(f"{path}   ·   {count}")
+        with contextlib.suppress(RuntimeError):  # the picker closed meanwhile
+            self.app.call_from_thread(self._counted, path, count)
+
+    def _counted(self, path: Path, count: str) -> None:
+        if path == self._selected and self.is_mounted:
+            self.query_one("#picker-path", Static).update(Text(f"{path}   ·   {count}"))
 
     @on(DirectoryTree.DirectorySelected)
     def _dir_selected(self, event: DirectoryTree.DirectorySelected) -> None:

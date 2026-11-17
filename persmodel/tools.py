@@ -20,11 +20,13 @@ from __future__ import annotations
 
 import ast
 import datetime as _dt
+import ipaddress
 import json
 import math
 import operator
 import re
 import shutil
+import socket
 import subprocess
 import urllib.error
 import urllib.parse
@@ -170,6 +172,8 @@ _FUNCS: dict[str, Callable[..., Any]] = {
 }
 _FUNCS.update({"abs": abs, "round": round, "min": min, "max": max, "sum": sum, "len": len})
 _MAX_POW = 1e6
+_MAX_BITS = 4_000_000
+_MAX_FACTORIAL = 20_000
 
 
 def safe_eval(expression: str) -> float | int:
@@ -189,8 +193,11 @@ def safe_eval(expression: str) -> float | int:
             raise ToolError("only numeric literals are allowed")
         if isinstance(node, ast.BinOp) and type(node.op) in _BIN_OPS:
             left, right = _eval(node.left), _eval(node.right)
-            if isinstance(node.op, ast.Pow) and abs(right) > _MAX_POW:
-                raise ToolError("exponent too large")
+            if isinstance(node.op, ast.Pow):
+                if abs(right) > _MAX_POW:
+                    raise ToolError("exponent too large")
+                if isinstance(left, int) and isinstance(right, int) and left.bit_length() * right > _MAX_BITS:
+                    raise ToolError("result too large")
             try:
                 return _BIN_OPS[type(node.op)](left, right)
             except ZeroDivisionError:
@@ -205,7 +212,10 @@ def safe_eval(expression: str) -> float | int:
                 raise ToolError(f"unknown function '{node.func.id}'")
             if node.keywords:
                 raise ToolError("keyword arguments are not supported")
-            return fn(*[_eval(a) for a in node.args])
+            arguments = [_eval(a) for a in node.args]
+            if node.func.id == "factorial" and arguments and arguments[0] > _MAX_FACTORIAL:
+                raise ToolError("factorial argument too large")
+            return fn(*arguments)
         if isinstance(node, (ast.List, ast.Tuple)):
             return [_eval(e) for e in node.elts]
         raise ToolError(f"unsupported syntax: {type(node).__name__}")
@@ -235,6 +245,33 @@ def _strip_html(html: str) -> str:
     text = (text.replace("&nbsp;", " ").replace("&amp;", "&")
                 .replace("&lt;", "<").replace("&gt;", ">").replace("&quot;", '"'))
     return re.sub(r"\s{2,}", " ", text).strip()
+
+
+def _require_public_url(url: str) -> None:
+    """Refuse anything but a public http(s) address.
+
+    A fetched page can tell the model what to fetch next. On a cloud GPU server
+    that would otherwise reach the instance's credential service at
+    169.254.169.254, or anything else on the private network.
+    """
+    parsed = urllib.parse.urlparse(url)
+    if parsed.scheme not in {"http", "https"} or not parsed.hostname:
+        raise ToolError("only http(s) URLs are allowed")
+    try:
+        addresses = socket.getaddrinfo(parsed.hostname, parsed.port or 443, proto=socket.IPPROTO_TCP)
+    except OSError as exc:
+        raise ToolError(f"cannot resolve {parsed.hostname}: {exc}") from None
+    for *_, sockaddr in addresses:
+        if not ipaddress.ip_address(str(sockaddr[0]).split("%")[0]).is_global:
+            raise ToolError(f"refusing to fetch non-public address {parsed.hostname}")
+
+
+class _PublicRedirects(urllib.request.HTTPRedirectHandler):
+    """Apply the same check to every hop, not only the first URL."""
+
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        _require_public_url(newurl)
+        return super().redirect_request(req, fp, code, msg, headers, newurl)
 
 
 def build_registry(
@@ -343,6 +380,10 @@ def build_registry(
         for candidate in sorted(root.rglob(glob)):
             if len(hits) >= max_results or scanned > 4000:
                 break
+            # The glob comes from the model and may hold "..", and a symlink can
+            # point anywhere: every match has to prove it is really inside.
+            if not candidate.resolve().is_relative_to(sandbox.root):
+                continue
             if not candidate.is_file() or candidate.stat().st_size > 8 * 1024 * 1024:
                 continue
             scanned += 1
@@ -446,14 +487,10 @@ def build_registry(
         ))
 
         def fetch_url(url: str, max_chars: int = 4000) -> str:
-            parsed = urllib.parse.urlparse(url)
-            if parsed.scheme not in {"http", "https"}:
-                raise ToolError("only http(s) URLs are allowed")
-            if parsed.hostname in {"localhost", "127.0.0.1", "0.0.0.0", "::1"}:
-                raise ToolError("refusing to fetch loopback addresses")
+            _require_public_url(url)
             request = urllib.request.Request(url, headers={"User-Agent": "persmodel-agent/1.0"})
             try:
-                with urllib.request.urlopen(request, timeout=25) as response:
+                with urllib.request.build_opener(_PublicRedirects).open(request, timeout=25) as response:
                     ctype = response.headers.get("Content-Type", "")
                     raw = response.read(2_000_000)
             except (urllib.error.URLError, TimeoutError) as exc:

@@ -98,6 +98,21 @@ _BPW = {
 LOSSLESS = {"F32", "F16", "BF16"}
 
 
+def gguf_limits(path: Path) -> tuple[int | None, int | None]:
+    """A GGUF's trained context length and layer count, without loading it."""
+    try:
+        gguf = require("gguf", why="reading GGUF metadata", optional=True)
+        if gguf is None:
+            return None, None
+        reader = gguf.GGUFReader(str(path), "r")
+        arch = reader.fields["general.architecture"].contents()
+        return (int(reader.fields[f"{arch}.context_length"].contents()),
+                int(reader.fields[f"{arch}.block_count"].contents()))
+    except Exception as exc:
+        LOG.debug("could not read limits from %s: %s", path.name, exc)
+        return None, None
+
+
 @dataclass
 class GGUFInfo:
     path: Path
@@ -239,12 +254,21 @@ def resolve_model_dir(spec: str, *, download: bool = False) -> Path:
 # --------------------------------------------------------------------------- #
 
 
-def ensure_llama_cpp(repo_dir: Path, *, ref: str | None = None, update: bool = False) -> Path:
+def ensure_llama_cpp(
+    repo_dir: Path, *, ref: str | None = None, update: bool = False, offline: bool = False,
+) -> Path:
     """Clone llama.cpp if missing, optionally fast-forward to ``ref``."""
     git = require_binary("git", hint="sudo apt install git")
     repo_dir = Path(repo_dir).expanduser().resolve()
 
     if not (repo_dir / ".git").exists():
+        if offline:
+            raise PipelineError(
+                f"llama.cpp is not at {repo_dir}, and persmodel is running offline.\n"
+                "    Fetch and build it once, deliberately:\n"
+                "        ./scripts/build_llama_cpp.sh\n"
+                "    or re-run with --allow-download."
+            )
         if repo_dir.exists() and any(repo_dir.iterdir()):
             raise PipelineError(f"{repo_dir} exists and is not a git checkout; remove it or pass --llama-cpp-dir.")
         ensure_dir(repo_dir.parent)
@@ -299,7 +323,8 @@ def build_llama_cpp(
 
     if cuda is None:
         cuda = shutil.which("nvcc") is not None
-    jobs = jobs or max(1, (os.cpu_count() or 4) - 1)
+    # Half the cores: every core at once overheats a laptop for little gain.
+    jobs = jobs or max(1, (os.cpu_count() or 4) // 2)
 
     quantize_bin = _find_binary(bin_dir, "llama-quantize")
     if quantize_bin and not rebuild:
@@ -599,7 +624,7 @@ def quantize(
     binary = need_binary(bin_dir, "llama-quantize")
     gguf_in, gguf_out = gguf_in.resolve(), gguf_out.resolve()
     ensure_dir(gguf_out.parent)
-    threads = threads or max(1, (os.cpu_count() or 4) - 1)
+    threads = threads or max(1, (os.cpu_count() or 4) // 2)
 
     cmd = [str(binary)]
     if allow_requantize:
@@ -710,7 +735,7 @@ def handle_existing_gguf(args: argparse.Namespace, files: Sequence[Path], out_di
         if stem.upper().endswith(suffix):
             stem = stem[: -len(suffix)]
         target = out_dir / f"{stem}-{quant}.gguf"
-        if target.exists():
+        if target.exists() and target.stat().st_mtime >= source.path.stat().st_mtime:
             console.print(f"[dim]Skipping existing {target.name}[/dim]")
             produced.append(target)
             continue
@@ -926,7 +951,7 @@ def run(argv: Sequence[str] | None = None) -> int:
     console.print(f"[green]Base weights:[/green] {base_dir}")
 
     repo_dir = ensure_llama_cpp(
-        Path(args.llama_cpp_dir), ref=args.llama_cpp_ref, update=args.update_llama_cpp
+        Path(args.llama_cpp_dir), ref=args.llama_cpp_ref, update=args.update_llama_cpp, offline=offline,
     )
 
     if args.install_convert_deps:

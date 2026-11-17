@@ -193,7 +193,8 @@ def _parse_html(path: Path) -> list[Page]:
 def _read_text_bytes(path: Path) -> str:
     """Decode a text file, sniffing the encoding when UTF-8 fails."""
     data = path.read_bytes()
-    for encoding in ("utf-8", "utf-8-sig"):
+    # utf-8-sig first: plain utf-8 also accepts a BOM, and keeps it as text.
+    for encoding in ("utf-8-sig", "utf-8"):
         try:
             return data.decode(encoding)
         except UnicodeDecodeError:
@@ -342,7 +343,7 @@ def _luhn_ok(digits: str) -> bool:
 
 _REDACTORS: list[tuple[str, re.Pattern[str]]] = [
     ("EMAIL", re.compile(r"\b[\w.+-]+@[\w-]+\.[\w.-]{2,}\b")),
-    ("API_KEY", re.compile(r"\b(?:sk|pk|ghp|gho|xox[baprs])[-_][A-Za-z0-9_-]{16,}\b")),
+    ("API_KEY", re.compile(r"\b(?:sk|pk|hf|ghp|gho|ghs|ghu|github_pat|xox[baprs])[-_][A-Za-z0-9_-]{16,}\b")),
     ("SSN", re.compile(r"\b\d{3}-\d{2}-\d{4}\b")),
     ("IBAN", re.compile(r"\b[A-Z]{2}\d{2}[A-Z0-9]{10,30}\b")),
     ("PHONE", re.compile(r"(?<!\d)(?:\+\d{1,3}[\s-]?)?(?:\(\d{2,4}\)[\s-]?)?\d{3,5}[\s-]?\d{3,4}[\s-]?\d{0,4}(?!\d)")),
@@ -512,6 +513,9 @@ def chunk_paragraphs(
     for unit in units:
         if cur_tokens + unit[1] > chunk_tokens and cur:
             flush()
+            # The overlap carried forward must still leave room for this unit.
+            while cur and cur_tokens + unit[1] > chunk_tokens:
+                cur_tokens -= cur.pop(0)[1]
         cur.append(unit)
         cur_tokens += unit[1]
     # Final flush must not re-seed overlap, or we would loop forever.
@@ -545,6 +549,11 @@ def _iter_results(futures: dict):
                 "redactions": {}, "fingerprint": "",
                 "error": f"worker failed: {type(exc).__name__}: {exc}",
             }
+
+
+def document_id(path: str) -> str:
+    """Stable id of a source file; every chunk of it carries this."""
+    return sha1_text(path)[:16]
 
 
 def _worker_init(opts: dict) -> None:
@@ -595,7 +604,7 @@ def process_file(path_str: str) -> dict:
         min_tokens=opts["min_tokens"],
     )
 
-    doc_id = sha1_text(doc.rel_path)[:16]
+    doc_id = document_id(path_str)
     total_redactions: dict[str, int] = {}
     records: list[dict] = []
     for idx, (text, n_tokens, page_start, page_end) in enumerate(chunks):
@@ -666,7 +675,8 @@ def to_chat_record(rec: dict, system: str, templates: Sequence[str]) -> dict:
     while the assistant turn carries the real content. For genuine Q/A pairs,
     generate them separately and feed them in as a second corpus file.
     """
-    template = templates[hash(rec["id"]) % len(templates)]
+    # Not hash(): that differs between runs, so the corpus would too.
+    template = templates[int(rec["hash"][:8], 16) % len(templates)]
     user = template.format(title=rec.get("title") or rec["source"], chunk=rec["chunk"] + 1)
     return {
         "id": rec["id"],
@@ -677,6 +687,23 @@ def to_chat_record(rec: dict, system: str, templates: Sequence[str]) -> dict:
             {"role": "assistant", "content": rec["text"]},
         ],
     }
+
+
+def remove_documents(path: Path, doc_ids: set[str]) -> int:
+    """Delete every chunk of the given documents from a corpus file."""
+    if not path.exists():
+        return 0
+    removed = 0
+    scratch = path.with_suffix(path.suffix + ".tmp")
+    with scratch.open("w", encoding="utf-8") as out:
+        for row in read_jsonl(path):
+            # Chat rows carry only the chunk id: "<doc_id>-<chunk number>".
+            if (row.get("doc_id") or str(row.get("id", "")).rsplit("-", 1)[0]) in doc_ids:
+                removed += 1
+                continue
+            out.write(json.dumps(row, ensure_ascii=False) + "\n")
+    os.replace(scratch, path)
+    return removed
 
 
 def discover_files(
@@ -699,7 +726,7 @@ def discover_files(
         """os.walk with in-place pruning - far cheaper than rglob + filter."""
         for dirpath, dirnames, filenames in os.walk(base, followlinks=False):
             dirnames[:] = [
-                d for d in dirnames if d not in skip and not d.startswith(".")
+                d for d in dirnames if d not in skip and not (skip and d.startswith("."))
             ]
             for name in filenames:
                 if Path(name).suffix.lower() in SUPPORTED_EXT:
@@ -792,20 +819,49 @@ def run(argv: Sequence[str] | None = None) -> int:
 
     if args.overlap >= args.chunk_tokens:
         raise PipelineError("--overlap must be smaller than --chunk-tokens (else chunking cannot advance).")
-    if not 0.0 <= args.val_split < 1.0:
-        raise PipelineError("--val-split must be in [0, 1).")
+    if not 0.0 <= args.val_split <= 0.5:
+        raise PipelineError("--val-split must be between 0 and 0.5.")
 
     files, root = discover_files(args.input, recursive=args.recursive, excludes=args.exclude)
     out_path = Path(args.out)
     ensure_dir(out_path.parent)
     manifest_path = Path(args.manifest) if args.manifest else out_path.with_suffix(".manifest.jsonl")
 
+    chat_path = out_path.with_suffix(".chat.jsonl")
+    val_path = out_path.with_suffix(".val.jsonl")
+    want_text = args.format in {"text", "both"}
+    want_chat = args.format in {"chat", "both"}
+
+    # Resuming is only safe if everything it would build on is really there.
+    resumable = (
+        args.resume and manifest_path.exists()
+        and (out_path.exists() or not want_text) and (chat_path.exists() or not want_chat)
+    )
+    records = {row["path"]: row for row in read_jsonl(manifest_path)} if resumable else {}
+    if any(r.get("status") == "ok" and "doc_id" not in r for r in records.values()):
+        console.print("[yellow]This corpus predates source tracking; rebuilding it once.[/yellow]")
+        resumable = False
+
     seen_hashes: set[str] = set()
     done_files: dict[str, str] = {}
-    if args.resume and manifest_path.exists():
-        for row in read_jsonl(manifest_path):
-            if row.get("status") == "ok":
-                done_files[row["path"]] = row.get("fingerprint", "")
+    if resumable:
+        # A file that was deselected or edited must stop being training data:
+        # keeping its old text would quietly train on what the user removed.
+        wanted = {str(f) for f in files}
+        kept = {}
+        for path, row in records.items():
+            if (row.get("status") == "ok" and path in wanted
+                    and row.get("fingerprint") == file_fingerprint(Path(path))):
+                kept[path] = row
+                done_files[path] = row["fingerprint"]
+        stale = {document_id(path) for path in records if path not in kept}
+        if stale:
+            removed = sum(remove_documents(p, stale) for p in (out_path, chat_path, val_path))
+            console.print(
+                f"[yellow]Removed {removed:,} old chunk(s)[/yellow] from "
+                f"{len(stale)} file(s) that were deselected or have changed."
+            )
+        write_jsonl(manifest_path, kept.values())
         if out_path.exists() and args.dedup:
             with console.status("[cyan]Loading existing chunk hashes for de-duplication..."):
                 for row in read_jsonl(out_path):
@@ -817,10 +873,8 @@ def run(argv: Sequence[str] | None = None) -> int:
         )
         pending = []
         for f in files:
-            prior = done_files.get(str(f))
-            if prior is not None and prior == file_fingerprint(f):
-                continue
-            pending.append(f)
+            if str(f) not in done_files:
+                pending.append(f)
         skipped = len(files) - len(pending)
         files = pending
         if skipped:
@@ -828,9 +882,8 @@ def run(argv: Sequence[str] | None = None) -> int:
     else:
         if out_path.exists():
             LOG.warning("Overwriting existing %s (use --resume to append)", out_path)
-            out_path.unlink()
-        if manifest_path.exists():
-            manifest_path.unlink()
+        for stale_file in (out_path, chat_path, val_path, manifest_path):
+            stale_file.unlink(missing_ok=True)
 
     if not files:
         console.print("[yellow]Nothing to do - all inputs already ingested.[/yellow]")
@@ -854,12 +907,6 @@ def run(argv: Sequence[str] | None = None) -> int:
         "strip_boilerplate": args.strip_boilerplate,
         "strip_refusals": args.strip_refusals,
     }
-
-    chat_path = out_path.with_suffix(".chat.jsonl")
-    want_text = args.format in {"text", "both"}
-    want_chat = args.format in {"chat", "both"}
-    if want_chat and not args.resume and chat_path.exists():
-        chat_path.unlink()
 
     stats = {
         "files_ok": 0, "files_failed": 0, "chunks": 0, "dupes": 0,
@@ -932,6 +979,7 @@ def run(argv: Sequence[str] | None = None) -> int:
                 manifest_rows.append(
                     {
                         "path": path_str, "status": "ok", "chunks": kept,
+                        "doc_id": document_id(path_str),
                         "tokens": result["tokens"], "fingerprint": result["fingerprint"],
                     }
                 )
@@ -948,11 +996,10 @@ def run(argv: Sequence[str] | None = None) -> int:
             chat_fh.close()
 
     if val_rows:
-        val_path = out_path.with_suffix(".val.jsonl")
-        write_jsonl(val_path, val_rows, append=args.resume and val_path.exists())
+        write_jsonl(val_path, val_rows, append=resumable and val_path.exists())
         console.print(f"[green]Validation split:[/green] {len(val_rows):,} chunks -> {val_path}")
     if manifest_rows:
-        write_jsonl(manifest_path, manifest_rows, append=args.resume and manifest_path.exists())
+        write_jsonl(manifest_path, manifest_rows, append=resumable and manifest_path.exists())
 
     # ---- report -----------------------------------------------------------
     table = Table(title="Ingestion summary", title_style="bold cyan", show_header=False, box=None)

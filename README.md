@@ -374,20 +374,25 @@ seed and settings in PNG metadata — any result is reproducible.
 
 ## 🎛 Hardware reality
 
-Built and tested on a **6 GB RTX 3050 Laptop**. `configs/default.yaml` is tuned
-for exactly that. What genuinely fits:
+Built on a **6 GB RTX 3050 Laptop**, and sized automatically for anything from
+that up to multi-GPU servers. What genuinely fits on 6 GB:
 
 | Stage | On 6 GB | Wants more |
 |---|---|---|
 | Ingest | ✅ CPU only | — |
-| Fine-tune | ✅ 3B–8B QLoRA 4-bit, seq ≤ 4096 | 13B+, seq ≥ 16k |
+| Fine-tune | ✅ ~3B QLoRA 4-bit, seq ≤ 4096 | 8B+, seq ≥ 16k |
 | GGUF | ✅ merge happens on CPU | ~2× model size in RAM + disk |
 | Agent | ✅ 8B @ Q4_K_M, ctx ≈ 8k | ctx ≥ 32k |
 | Images | ✅ SD1.5 768², SDXL w/ offload | FLUX-dev, SD3 |
 | Video | ✅ AnimateDiff 16f @ 512² | CogVideoX (12 GB+) |
 
-Every stage profiles VRAM at startup and picks its own defaults. Override with
-`--batch-size`, `--max-seq-len`, `--memory`.
+Every stage profiles VRAM at startup and picks its own defaults, from a 6 GB
+laptop up to 80 GB cards. Override with `--batch-size`, `--max-seq-len`, `--memory`.
+
+- **Heat guard:** training pauses at 83 C and resumes at 73 C (`--max-gpu-temp`, `0` = off).
+- **Several GPUs:** each trains a share of the data in parallel. A model too big
+  for one GPU is split across them instead. `--gpus N` limits the count.
+- **Out-of-memory warning** before loading a model the GPU cannot train.
 
 ---
 

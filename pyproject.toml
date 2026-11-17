@@ -6,7 +6,7 @@ requires-python = ">=3.10"
 dependencies = ["rich>=13.7", "PyYAML>=6.0.1"]
 
 [project.optional-dependencies]
-tui = ["textual>=0.80"]
+tui = ["textual>=8.2"]
 
 [project.scripts]
 # Must be __main__, not tui.app: that is where --check and the

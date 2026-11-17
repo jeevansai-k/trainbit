@@ -44,11 +44,13 @@ from persmodel.common import (
     console,
     explicit_cli_dests,
     load_config,
+    gpu_info,
     main_guard,
-    primary_gpu,
     require,
     setup_logging,
+    vram_profile,
 )
+from persmodel.gguf import gguf_limits
 from persmodel.tools import ToolRegistry, ToolResult, build_registry
 from rich.markdown import Markdown
 from rich.panel import Panel
@@ -73,6 +75,10 @@ Rules:
 - If a tool returns an error, read it, fix the arguments, and try once more
   before giving up or answering without it.
 """
+
+
+#: Context window used when --ctx is not given; capped at the model's own.
+DEFAULT_CTX = {"cpu": 8192, "tiny": 8192, "small": 8192, "mid": 16384, "large": 32768, "huge": 65536}
 
 
 # --------------------------------------------------------------------------- #
@@ -103,18 +109,26 @@ class LlamaRunner:
                 "    Produce one with:  python -m persmodel.gguf --model <hf-dir> --quant Q4_K_M"
             )
 
+        gpus = gpu_info()
+        trained_ctx, layers = gguf_limits(model_path) if model_path.is_file() else (None, None)
+        if args.ctx is None:
+            tier = vram_profile(max(gpus, key=lambda g: g.total_gb) if gpus else None)
+            args.ctx = min(DEFAULT_CTX[tier], trained_ctx or DEFAULT_CTX[tier])
+
         n_gpu_layers = args.n_gpu_layers
         if n_gpu_layers is None:
-            gpu = primary_gpu()
-            if gpu is None:
+            if not gpus:
                 n_gpu_layers = 0
             else:
                 size_gb = model_path.stat().st_size / 2**30
+                # llama.cpp spreads layers over every GPU, so all of them count.
                 # Leave ~1.2 GB for the KV cache and compute buffers.
-                n_gpu_layers = -1 if size_gb < (gpu.free_gb - 1.2) else 20
-                if n_gpu_layers != -1:
+                free_gb = sum(g.free_gb for g in gpus) - 1.2
+                n_gpu_layers = -1
+                if size_gb >= free_gb:
+                    n_gpu_layers = int(layers * max(free_gb, 0) / size_gb) if layers else 20
                     console.print(
-                        f"[yellow]Model ({size_gb:.1f} GB) may not fit in {gpu.free_gb:.1f} GB free "
+                        f"[yellow]Model ({size_gb:.1f} GB) may not fit in {free_gb + 1.2:.1f} GB free "
                         f"VRAM; offloading {n_gpu_layers} layers. Override with --n-gpu-layers.[/yellow]"
                     )
 
@@ -197,7 +211,12 @@ class LlamaRunner:
             kwargs["stop"] = list(stop)
 
         start = time.perf_counter()
-        response = self.llm.create_chat_completion(**kwargs)
+        try:
+            response = self.llm.create_chat_completion(**kwargs)
+        except ValueError as exc:
+            if "context window" not in str(exc):
+                raise
+            raise PipelineError(f"The prompt does not fit: {exc}. Raise --ctx.") from exc
         elapsed = time.perf_counter() - start
 
         usage = response.get("usage", {}) or {}
@@ -300,9 +319,14 @@ class Agent:
         self.temperature = temperature
         self.max_tokens = max_tokens
         self.show_thoughts = show_thoughts
-        self.system_prompt = (system_prompt or DEFAULT_SYSTEM_PROMPT).format(
-            tools=registry.describe(), final=ToolRegistry.FINAL
-        )
+        if system_prompt:
+            # A user's file may hold literal braces, so no str.format() here.
+            self.system_prompt = (system_prompt.replace("{tools}", registry.describe())
+                                  .replace("{final}", ToolRegistry.FINAL))
+        else:
+            self.system_prompt = DEFAULT_SYSTEM_PROMPT.format(
+                tools=registry.describe(), final=ToolRegistry.FINAL
+            )
         self.grammar = runner.build_grammar(registry.action_schema()) if mode == "grammar" else None
         if mode == "grammar" and self.grammar is None:
             LOG.warning("Falling back to unconstrained JSON decoding.")
@@ -469,7 +493,8 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--list-tools", action="store_true", help="Print the toolset and exit.")
 
     g = p.add_argument_group("runtime")
-    g.add_argument("--ctx", type=int, default=8192, help="Context window (must fit the model).")
+    g.add_argument("--ctx", type=int, default=None,
+                   help="Context window. Unset: what suits this GPU, up to the model's own.")
     g.add_argument("--n-gpu-layers", type=int, default=None, help="Layers on GPU; -1 = all, 0 = CPU.")
     g.add_argument("--n-batch", type=int, default=512)
     g.add_argument("--threads", type=int, default=None)

@@ -125,6 +125,15 @@ def _check() -> int:
     except OSError:
         row("terminal size", "unknown (not a terminal)", False)
 
+    from persmodel.common import gpu_telemetry, vram_profile
+
+    cards = gpu_telemetry()
+    for card in cards:
+        row(f"gpu {card.index}", f"{card.name}, {card.total_gb:.0f} GB", True)
+    if not cards:
+        row("gpu", "none usable (is the NVIDIA driver loaded? a reboot may be needed)")
+    row("hardware tier", vram_profile(max(cards, key=lambda c: c.total_gb)) if cards else "cpu")
+
     print("  " + "─" * 58)
     print(f"   {'ready to run: python -m persmodel' if ok else 'see the ✘ rows above'}")
     print()

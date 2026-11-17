@@ -11,7 +11,7 @@ set -Eeuo pipefail
 
 REPO_URL="https://github.com/ggml-org/llama.cpp.git"
 DEST="vendor/llama.cpp"
-JOBS="$(( $(nproc 2>/dev/null || echo 4) - 1 ))"
+JOBS="$(( $(nproc 2>/dev/null || echo 4) / 2 ))"   # half: all cores overheat a laptop
 if (( JOBS < 1 )); then JOBS=1; fi
 USE_CUDA="auto"
 REBUILD=0

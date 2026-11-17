@@ -5,8 +5,8 @@
 #
 #   python -m persmodel.ingest --config configs/default.yaml -i data/raw
 #
-# The values below are tuned for a ~6 GB laptop GPU (RTX 3050/4050 class).
-# Comments marked [24GB+] show what to change on a workstation card.
+# Anything left unset here is chosen from your hardware, so this one file suits
+# a 6 GB laptop and a multi-GPU server alike. Uncomment a line to override it.
 
 common:
   verbose: false
@@ -15,14 +15,14 @@ common:
 ingest:
   out: data/processed/corpus.jsonl
   format: both              # text | chat | both
-  chunk-tokens: 1024        # [24GB+] 4096 if you plan to train long-context
+  chunk-tokens: 1024        # raise to 4096 if you plan to train long-context
   overlap: 128
   min-tokens: 48
   val-split: 0.02
   redact: false             # true masks emails/phones/cards before writing
   dedup: true
   strip-boilerplate: true
-  workers: 4
+  # workers: 8              # unset: half of your CPU cores
   # Point this at the base model so chunk sizes are token-exact:
   # tokenizer: unsloth/Llama-3.2-3B-Instruct
 
@@ -35,16 +35,18 @@ finetune:
   #   NousResearch/Hermes-3-Llama-3.1-8B
   #   mistralai/Mistral-7B-v0.3            (base, no instruction tuning)
   backend: auto             # auto | unsloth | hf
-  load-in-4bit: true
-  max-seq-len: 4096         # [24GB+] 16384 or 32768
-  rope-scaling: none        # none | linear | dynamic | yarn | longrope
+  gpus: auto                # auto | how many to use
+  max-gpu-temp: 83          # pause training at this GPU temperature (C); 0 = off
+  # load-in-4bit: true      # unset: decided by your GPU and the model's size
+  # max-seq-len: 4096       # unset: suits your GPU, up to the model's own window
+  rope-scaling: none        # none | linear | dynamic | yarn
   # rope-factor: 4.0        # defaults to max-seq-len / native context
   lora-r: 32
   lora-alpha: 64
   lora-dropout: 0.0
   times: 2                  # how many times to train on the whole dataset
-  batch-size: 1
-  grad-accum: 16            # [24GB+] batch-size 4, grad-accum 4
+  # batch-size: 1           # unset: suits your GPU
+  # grad-accum: 16          # unset: suits your GPU
   optim: auto               # auto | paged_adamw_8bit | adamw_torch | adafactor | rmsprop | adagrad | sgd
   # lr: 0.0002              # leave unset to use the optimiser's own default
   lr-scheduler: cosine
@@ -68,7 +70,7 @@ gguf:
 
 # --------------------------------------------------------------------------- #
 agent:
-  ctx: 8192                 # must not exceed the trained/scaled context
+  # ctx: 8192               # unset: suits your GPU, up to the model's own window
   n-batch: 512
   temp: 0.6
   max-tokens: 768
@@ -87,7 +89,7 @@ media:
   task: image
   steps: 30
   cfg: 6.0
-  size: 768x768             # [24GB+] 1024x1024 or 1344x768
+  size: auto                # auto | WxH such as 1344x768
   n: 1
   scheduler: dpmpp_2m_k
   memory: auto              # auto | tiny | small | mid | large

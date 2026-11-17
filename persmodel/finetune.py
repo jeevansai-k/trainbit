@@ -36,10 +36,13 @@ samples (``--chunk-tokens`` large in stage 1) or treat the extension as
 from __future__ import annotations
 
 import argparse
+import contextlib
 import inspect
 import json
 import math
 import os
+import socket
+import subprocess
 import sys
 import time
 from dataclasses import dataclass, field
@@ -48,6 +51,8 @@ from typing import Any, Sequence
 
 from persmodel.common import (
     LOG,
+    RANK,
+    GPUInfo,
     PipelineError,
     apply_config_defaults,
     banner,
@@ -58,7 +63,9 @@ from persmodel.common import (
     apply_offline,
     explain_missing_local,
     free_cuda,
+    gpu_info,
     gpu_mem_str,
+    gpu_temperatures,
     hf_local_only,
     is_refusal,
     offline_banner,
@@ -86,6 +93,7 @@ SUGGESTED_BASES = {
     "small": "cognitivecomputations/dolphin-2.9.4-llama3.1-8b",
     "mid":   "NousResearch/Hermes-3-Llama-3.1-8B",
     "large": "mistralai/Mistral-Small-24B-Base-2501",
+    "huge":  "NousResearch/Hermes-3-Llama-3.1-70B",
 }
 
 #: Low-refusal starting points used by --uncensored. Dolphin and Hermes are
@@ -96,6 +104,18 @@ UNCENSORED_BASES = {
     "small": "cognitivecomputations/dolphin-2.9.4-llama3.1-8b",
     "mid":   "NousResearch/Hermes-3-Llama-3.1-8B",
     "large": "mistralai/Mistral-Small-24B-Base-2501",
+    "huge":  "NousResearch/Hermes-3-Llama-3.1-70B",
+}
+
+#: What each hardware tier can comfortably do when the user has not said.
+#: The batch figures assume a 4096-token window and shrink for longer ones.
+HARDWARE_PRESETS = {
+    "cpu":   dict(batch_size=1, grad_accum=8,  four_bit=False, max_seq_len=4096),
+    "tiny":  dict(batch_size=1, grad_accum=16, four_bit=True,  max_seq_len=4096),
+    "small": dict(batch_size=1, grad_accum=8,  four_bit=True,  max_seq_len=4096),
+    "mid":   dict(batch_size=2, grad_accum=4,  four_bit=True,  max_seq_len=8192),
+    "large": dict(batch_size=4, grad_accum=2,  four_bit=False, max_seq_len=16384),
+    "huge":  dict(batch_size=8, grad_accum=1,  four_bit=False, max_seq_len=32768),
 }
 
 #: Repos that ship heavy refusal training. A LoRA on your own documents will
@@ -117,6 +137,8 @@ class Algorithm:
     quant: str | None = None
     #: The unsloth backend implements plain and rank-stabilised LoRA only.
     unsloth: bool = False
+    #: Whether several GPUs can each hold a copy and train together.
+    distributed: bool = True
 
 
 AUTO_BLURB = "Picks the right one for this GPU and model."
@@ -133,7 +155,8 @@ ALGORITHMS: dict[str, Algorithm] = {a.key: a for a in (
     Algorithm("dora", "DoRA", "LoRA that learns strength and direction separately. Slower."),
     Algorithm("rslora", "RS-LoRA", "LoRA that stays stable with a large add-on (--lora-r 64+).",
               unsloth=True),
-    Algorithm("adalora", "AdaLoRA", "Starts with a large add-on, then prunes what matters least."),
+    Algorithm("adalora", "AdaLoRA", "Starts with a large add-on, then prunes what matters least.",
+              distributed=False),  # each GPU would prune differently
     Algorithm("full", "Full fine-tune", "Trains every weight. Needed for from-scratch models.",
               quant="none"),
 )}
@@ -222,13 +245,8 @@ def build_rope_scaling(
             "beta_fast": 32.0,
             "beta_slow": 1.0,
         }
-    elif kind == "longrope":
-        cfg = {key: "longrope", "factor": float(factor),
-               "original_max_position_embeddings": int(original_max)}
     else:
-        raise PipelineError(
-            f"Unknown --rope-scaling '{kind}'. Choose: none, linear, dynamic, yarn, longrope."
-        )
+        raise PipelineError(f"Unknown --rope-scaling '{kind}'. Choose: none, linear, dynamic, yarn.")
     if extra:
         cfg.update(extra)
     return cfg
@@ -246,21 +264,27 @@ def apply_context_scaling(config: Any, args: argparse.Namespace) -> dict[str, An
         LOG.warning("Model config has no max_position_embeddings; assuming %d.", native)
 
     target = int(args.max_seq_len)
+    # Transformers 5 keeps theta inside rope_parameters; older releases beside it.
+    parameters = getattr(config, "rope_parameters", None)
+    uses_parameters = hasattr(config, "rope_parameters")
+    theta = (parameters or {}).get("rope_theta") or getattr(config, "rope_theta", None) or 10000.0
+    if getattr(args, "rope_theta", None):
+        theta = float(args.rope_theta)
     meta: dict[str, Any] = {
         "native_context": native,
         "target_context": target,
         "rope_scaling": None,
-        "rope_theta": float(getattr(config, "rope_theta", 10000.0) or 10000.0),
+        "rope_theta": float(theta),
     }
 
-    existing = getattr(config, "rope_scaling", None)
-    if existing:
+    existing = parameters if uses_parameters else getattr(config, "rope_scaling", None)
+    if existing and existing.get("rope_type", existing.get("type")) not in {None, "default"}:
         LOG.warning(
-            "Base model already defines rope_scaling=%s; it will be replaced by "
+            "Base model already defines rope scaling (%s); it will be replaced by "
             "the requested scheme.", existing,
         )
 
-    if target <= native and args.rope_scaling in {None, "none"}:
+    if target <= native and (args.rope_scaling in {None, "none"} or not args.rope_factor):
         console.print(f"[dim]Context {target} <= native {native}: no RoPE scaling needed.[/dim]")
         config.max_position_embeddings = max(native, target)
         return meta
@@ -275,7 +299,11 @@ def apply_context_scaling(config: Any, args: argparse.Namespace) -> dict[str, An
 
     scaling = build_rope_scaling(kind, factor, native)
     if scaling is not None:
-        config.rope_scaling = scaling
+        if uses_parameters:
+            config.rope_parameters = {**scaling, "rope_theta": float(theta)}
+            scaling = config.rope_parameters
+        else:
+            config.rope_scaling = scaling
         config.max_position_embeddings = max(target, int(native * factor))
         meta["rope_scaling"] = scaling
         meta["target_context"] = config.max_position_embeddings
@@ -284,8 +312,8 @@ def apply_context_scaling(config: Any, args: argparse.Namespace) -> dict[str, An
             f"via [bold]{kind}[/bold] (factor {factor:g})"
         )
     if getattr(args, "rope_theta", None):
-        config.rope_theta = float(args.rope_theta)
-        meta["rope_theta"] = float(args.rope_theta)
+        if not uses_parameters:
+            config.rope_theta = float(args.rope_theta)
         console.print(f"[green]RoPE theta override:[/green] {args.rope_theta:g}")
     return meta
 
@@ -419,7 +447,7 @@ def tokenise_corpus(
             progress.update(task, advance=1, extra=f"{len(corpus.blocks):,} blocks")
 
     # Keep a final short block rather than discarding the tail of the corpus.
-    if packing and len(stream_ids) >= max(64, max_seq_len // 8):
+    if packing and stream_ids and (not corpus.blocks or len(stream_ids) >= max(64, max_seq_len // 8)):
         corpus.blocks.append({"input_ids": stream_ids, "labels": stream_labels})
 
     if not corpus.blocks:
@@ -609,6 +637,50 @@ def make_progress_callback(
     return RichTrainCallback()
 
 
+#: The longest a single cooling pause may last. In a multi-GPU run the other
+#: GPUs wait for this one, and their link gives up after ten minutes.
+MAX_COOLING_S = 8 * 60
+
+
+def make_thermal_callback(limit: int):
+    """Pause training while the GPU is too hot, then carry on where it stopped.
+
+    A laptop runs its GPU flat out for hours during training, with nothing but
+    a small fan to shed the heat. Pausing costs a few minutes; overheating
+    costs throttling at best and the hardware at worst.
+    """
+    transformers = require("transformers", why="training")
+
+    class ThermalGuard(transformers.TrainerCallback):
+        def __init__(self) -> None:
+            self.checked = 0.0
+
+        def on_step_end(self, cfg, state, control, **kwargs):
+            if time.time() - self.checked < 15:
+                return
+            self.checked = time.time()
+            hottest = max(gpu_temperatures(), default=0)
+            if hottest < limit:
+                return
+            resume_at = limit - 10
+            console.print(
+                f"[yellow]GPU at {hottest} C (limit {limit} C) - pausing until it cools "
+                f"to {resume_at} C.[/yellow]"
+            )
+            start = time.time()
+            while hottest > resume_at and time.time() - start < MAX_COOLING_S:
+                time.sleep(5)
+                hottest = max(gpu_temperatures(), default=0)
+            if hottest > resume_at:
+                LOG.warning("GPU still at %d C after %d min; resuming anyway.",
+                            hottest, MAX_COOLING_S // 60)
+            else:
+                console.print(f"[green]Cooled to {hottest} C in {time.time() - start:.0f}s - resuming.[/green]")
+            self.checked = time.time()
+
+    return ThermalGuard()
+
+
 # --------------------------------------------------------------------------- #
 # Model loading
 # --------------------------------------------------------------------------- #
@@ -703,7 +775,11 @@ def load_backend_hf(args: argparse.Namespace) -> tuple[Any, Any, dict]:
     console.print(f"[dim]Attention implementation: {attn_impl}; compute dtype: {compute_dtype}[/dim]")
 
     device_map = args.device_map
-    if device_map == "auto" and torch.cuda.is_available() and torch.cuda.device_count() == 1:
+    local_rank = int(os.environ.get("LOCAL_RANK", -1))
+    if local_rank >= 0:
+        # Each process of a multi-GPU run holds its own full copy on its own GPU.
+        device_map = {"": local_rank if torch.cuda.is_available() else "cpu"}
+    elif device_map == "auto" and torch.cuda.is_available() and torch.cuda.device_count() == 1:
         # "auto" may spill layers to CPU/disk, which silently destroys training
         # throughput. With one GPU, pin everything to it and fail loudly on OOM.
         device_map = {"": 0}
@@ -856,6 +932,114 @@ def load_backend_unsloth(args: argparse.Namespace) -> tuple[Any, Any, dict]:
     return model, tokenizer, ctx_meta
 
 
+# --------------------------------------------------------------------------- #
+# Using the whole machine
+# --------------------------------------------------------------------------- #
+
+
+def weights_gb_at_16bit(model_dir: str | Path) -> float:
+    """Size of a model's weights in 16-bit, read from what is on disk."""
+    path = Path(model_dir)
+    files = list(path.glob("*.safetensors")) or [
+        p for p in path.glob("*.bin") if p.name != "training_args.bin"
+    ]
+    size = sum(p.stat().st_size for p in files) / 2**30
+    try:
+        config = json.loads((path / "config.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return size
+    dtype = str(config.get("torch_dtype") or config.get("dtype") or "")
+    return size / 2 if "32" in dtype else size
+
+
+def gpu_gb_needed(size_16bit: float, *, four_bit: bool, full: bool) -> float:
+    """Rough VRAM to train: weights, plus gradients, optimiser state and workspace."""
+    weights = size_16bit * (0.35 if four_bit else 1.0)
+    return weights * (3.0 if full else 1.25) + 1.0
+
+
+@dataclass(frozen=True)
+class GpuPlan:
+    """``single``: one GPU. ``ddp``: each GPU trains its own copy, for speed.
+    ``pool``: one copy split across GPUs, for a model too big for any one."""
+
+    mode: str
+    devices: tuple[int, ...]
+
+
+def plan_gpus(gpus: Sequence[GPUInfo], requested: Any, needed_gb: float, *, can_distribute: bool) -> GpuPlan:
+    """Decide how a run uses the GPUs. ``requested`` is 'auto' or a count."""
+    ranked = sorted(gpus, key=lambda g: -g.total_gb)
+    if requested == "auto":
+        # A run moves at the pace of its slowest card, so leave out weak ones.
+        chosen = [g for g in ranked if g.total_gb >= 0.8 * ranked[0].total_gb]
+    else:
+        chosen = ranked[: max(1, int(requested))]
+    if needed_gb > min(g.total_gb for g in chosen):
+        spread = ranked if requested == "auto" else chosen
+        if len(spread) > 1:
+            return GpuPlan("pool", tuple(g.index for g in spread))
+        return GpuPlan("single", (chosen[0].index,))
+    if len(chosen) > 1 and can_distribute:
+        return GpuPlan("ddp", tuple(g.index for g in chosen))
+    return GpuPlan("single", (chosen[0].index,))
+
+
+def launch_workers(plan: GpuPlan, argv: Sequence[str]) -> int:
+    """Run this same command again, restricted to the planned GPUs.
+
+    The workers stay in this process group, so aborting from the console or
+    pressing Ctrl-C stops all of them together.
+    """
+    visible = os.environ.get("CUDA_VISIBLE_DEVICES")
+    names = [v.strip() for v in visible.split(",")] if visible else None
+    selected = [names[i] if names else str(i) for i in plan.devices]
+    ranks = len(selected) if plan.mode == "ddp" else 1
+    with socket.socket() as probe:
+        probe.bind(("127.0.0.1", 0))
+        port = probe.getsockname()[1]
+
+    workers: list[subprocess.Popen] = []
+    for rank in range(ranks):
+        env = {
+            **os.environ,
+            "PERSMODEL_WORKER": "1",
+            "PERSMODEL_GPU_PLAN": f"{len(selected)} GPU(s), {plan.mode}",
+            "CUDA_VISIBLE_DEVICES": ",".join(selected),
+        }
+        if plan.mode == "ddp":
+            env.update(RANK=str(rank), LOCAL_RANK=str(rank), WORLD_SIZE=str(ranks),
+                       MASTER_ADDR="127.0.0.1", MASTER_PORT=str(port))
+        keep: tuple[int, ...] = ()
+        if rank == 0 and os.environ.get("PERSMODEL_EVENT_FD"):
+            keep = (int(os.environ["PERSMODEL_EVENT_FD"]),)
+        elif rank > 0:
+            env.pop("PERSMODEL_EVENT_FD", None)
+            env["PERSMODEL_JSON_PROGRESS"] = "0"
+        workers.append(subprocess.Popen(
+            [sys.executable, "-u", "-m", "persmodel.finetune", *argv], env=env, pass_fds=keep,
+        ))
+
+    # One failed worker leaves the others waiting for it forever.
+    code = 0
+    try:
+        while workers:
+            for worker in list(workers):
+                result = worker.poll()
+                if result is None:
+                    continue
+                workers.remove(worker)
+                if result != 0:
+                    code = code or result
+                    for other in workers:
+                        other.terminate()
+            time.sleep(0.2)
+    finally:
+        for worker in workers:
+            worker.terminate()
+    return code
+
+
 def resolve_algorithm(args: argparse.Namespace, explicit: set[str]) -> Algorithm:
     """Settle --algorithm, and the older switches it supersedes, into one choice.
 
@@ -908,6 +1092,8 @@ def choose_backend(args: argparse.Namespace, algo: Algorithm) -> str:
         if args.backend == "unsloth":
             raise PipelineError(f"The unsloth backend cannot run {algo.title}. Use --backend hf.")
         return "hf"
+    if int(os.environ.get("WORLD_SIZE", 1)) > 1:
+        return "hf"  # the multi-GPU path is built and tested on this backend only
     if args.backend != "auto":
         return args.backend
     if has_module("unsloth"):
@@ -918,6 +1104,33 @@ def choose_backend(args: argparse.Namespace, algo: Algorithm) -> str:
 # --------------------------------------------------------------------------- #
 # Merge helper
 # --------------------------------------------------------------------------- #
+
+
+def _restore_trained_context(config: Any, adapter_dir: Path) -> None:
+    """Give merged weights the context window they were trained with.
+
+    The base model's config knows nothing about the scaling used in training,
+    so without this the GGUF would run on position encodings the weights never saw.
+    """
+    try:
+        record = json.loads((adapter_dir / "persmodel_training.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return
+    context = record.get("context") or {}
+    scaling = context.get("rope_scaling")
+    if not scaling:
+        return
+    if hasattr(config, "rope_parameters"):
+        config.rope_parameters = scaling
+    else:
+        config.rope_scaling = scaling
+    config.max_position_embeddings = int(context["target_context"])
+    kind = scaling.get("rope_type", scaling.get("type"))
+    if kind not in {"linear", "yarn"}:
+        LOG.warning(
+            "'%s' scaling cannot be stored in a GGUF, so llama.cpp will not apply it. "
+            "Use linear or yarn if you plan to run this model as a GGUF.", kind,
+        )
 
 
 def merge_adapter(base_model: str, adapter_dir: str | Path, out_dir: str | Path,
@@ -945,6 +1158,7 @@ def merge_adapter(base_model: str, adapter_dir: str | Path, out_dir: str | Path,
         )
         merged = peft.PeftModel.from_pretrained(base, str(adapter_dir), device_map={"": "cpu"})
         merged = merged.merge_and_unload()
+        _restore_trained_context(merged.config, Path(adapter_dir))
         merged.save_pretrained(str(out_dir), safe_serialization=True, max_shard_size="4GB")
 
         tok = transformers.AutoTokenizer.from_pretrained(
@@ -975,6 +1189,14 @@ def _train_times(text: str) -> int:
     if value < 1:
         raise argparse.ArgumentTypeError("must be at least 1")
     return value
+
+
+def _gpu_count(text: str) -> Any:
+    if text == "auto":
+        return text
+    if not text.isdecimal() or int(text) < 1:
+        raise argparse.ArgumentTypeError("must be 'auto' or a whole number from 1")
+    return int(text)
 
 
 def _choices_help() -> str:
@@ -1010,6 +1232,11 @@ def build_parser() -> argparse.ArgumentParser:
     g.add_argument("--load-in-8bit", action="store_true")
     g.add_argument("--no-4bit", dest="load_in_4bit", action="store_false", help="Force 16-bit LoRA.")
     g.add_argument("--device-map", default="auto")
+    g.add_argument("--gpus", type=_gpu_count, default="auto",
+                   help="How many GPUs to use. 'auto' uses every well-matched GPU.")
+    g.add_argument("--max-gpu-temp", type=int, default=83,
+                   help="Pause training while any GPU is at or above this many degrees C, "
+                        "until it cools 10 degrees. 0 turns the guard off.")
     g.add_argument("--attn-implementation", default="auto",
                    choices=["auto", "sdpa", "eager", "flash_attention_2"])
     g.add_argument("--trust-remote-code", action="store_true")
@@ -1021,9 +1248,11 @@ def build_parser() -> argparse.ArgumentParser:
                    default=None, help="Keep refusal-shaped training examples.")
 
     g = p.add_argument_group("context scaling")
-    g.add_argument("--max-seq-len", type=int, default=4096, help="Training/target context length.")
+    g.add_argument("--max-seq-len", type=int, default=None,
+                   help="Training/target context length. Unset: what suits this GPU, "
+                        "up to the model's own window.")
     g.add_argument("--rope-scaling", default="none",
-                   choices=["none", "linear", "dynamic", "yarn", "longrope"])
+                   choices=["none", "linear", "dynamic", "yarn"])
     g.add_argument("--rope-factor", type=float, default=None,
                    help="Scaling factor; default = max_seq_len / native context.")
     g.add_argument("--rope-theta", type=float, default=None, help="Override RoPE base frequency.")
@@ -1081,17 +1310,8 @@ def build_parser() -> argparse.ArgumentParser:
 
 def resolve_hardware_defaults(args: argparse.Namespace, profile: str) -> None:
     """Fill in VRAM-appropriate defaults for anything left unset."""
-    presets = {
-        "cpu":   dict(batch_size=1, grad_accum=8, four_bit=False),
-        "tiny":  dict(batch_size=1, grad_accum=16, four_bit=True),
-        "small": dict(batch_size=1, grad_accum=8, four_bit=True),
-        "mid":   dict(batch_size=2, grad_accum=4, four_bit=True),
-        "large": dict(batch_size=4, grad_accum=2, four_bit=False),
-    }[profile]
-    if args.batch_size is None:
-        args.batch_size = presets["batch_size"]
-    if args.grad_accum is None:
-        args.grad_accum = presets["grad_accum"]
+    presets = HARDWARE_PRESETS[profile]
+    args.precision_is_automatic = args.load_in_4bit is None and not args.load_in_8bit
     if args.load_in_4bit is None:
         args.load_in_4bit = presets["four_bit"] and not args.load_in_8bit
     if args.base_model is None:
@@ -1111,6 +1331,29 @@ def resolve_hardware_defaults(args: argparse.Namespace, profile: str) -> None:
         args.lr = known.lr if known else DEFAULT_LR
 
 
+def fit_to_model(args: argparse.Namespace, profile: str, gpus: Sequence[GPUInfo]) -> None:
+    """Fill the defaults that depend on both this machine and this model."""
+    presets = HARDWARE_PRESETS[profile]
+    if args.max_seq_len is None:
+        args.max_seq_len = presets["max_seq_len"]
+        with contextlib.suppress(OSError, ValueError, TypeError):
+            config = json.loads((Path(args.base_model) / "config.json").read_text(encoding="utf-8"))
+            native = int(config.get("max_position_embeddings") or 0)
+            if native:  # an automatic default must never trigger context scaling
+                args.max_seq_len = min(args.max_seq_len, native)
+    if args.batch_size is None:
+        args.batch_size = max(1, presets["batch_size"] // max(1, args.max_seq_len // 4096))
+    if args.grad_accum is None:
+        args.grad_accum = presets["grad_accum"]
+
+    # A top-tier card can still be too small for a very large model at 16-bit.
+    if gpus and args.precision_is_automatic and not args.load_in_4bit and args.algorithm == "auto":
+        size = weights_gb_at_16bit(args.base_model)
+        largest = max(g.total_gb for g in gpus)
+        if gpu_gb_needed(size, four_bit=False, full=False) > largest >= gpu_gb_needed(size, four_bit=True, full=False):
+            args.load_in_4bit = True
+
+
 def run(argv: Sequence[str] | None = None) -> int:
     argv = list(sys.argv[1:] if argv is None else argv)
     parser = build_parser()
@@ -1126,12 +1369,14 @@ def run(argv: Sequence[str] | None = None) -> int:
         raise PipelineError(f"The number of training times must be above 0, got {args.epochs!r}.")
     # Before torch/transformers are imported: the hub reads these at import.
     offline = apply_offline(args)
-    banner("Stage 2 - Context-scaled fine-tuning", "LoRA / QLoRA with RoPE window extension")
-    offline_banner()
+    is_worker = bool(os.environ.get("PERSMODEL_WORKER"))
+    if not is_worker:
+        banner("Stage 2 - Context-scaled fine-tuning", "LoRA / QLoRA with RoPE window extension")
+        offline_banner()
 
     torch = require("torch", why="training")
     transformers = require("transformers", why="training")
-    profile = print_environment()
+    profile = print_environment(show=not is_worker)
     resolve_hardware_defaults(args, profile)
     seed = set_seed(args.seed)
 
@@ -1165,7 +1410,27 @@ def run(argv: Sequence[str] | None = None) -> int:
         args.drop_refusals = False
 
     args.base_model = resolve_base_model(args.base_model, offline=offline)
+    gpus = [g for g in gpu_info() if g.capability is not None]
+    fit_to_model(args, profile, gpus)
     algo = resolve_algorithm(args, explicit)
+
+    if gpus and not is_worker:
+        needed = gpu_gb_needed(weights_gb_at_16bit(args.base_model),
+                               four_bit=bool(args.load_in_4bit), full=algo.key == "full")
+        plan = plan_gpus(gpus, args.gpus, needed,
+                         can_distribute=algo.distributed and args.backend != "unsloth")
+        largest = max(g.total_gb for g in gpus)
+        if plan.mode == "single" and needed > largest:
+            # Said now, before minutes of loading end in "CUDA out of memory".
+            LOG.warning(
+                "This model needs roughly %.1f GB of GPU memory to train this way, and the "
+                "GPU has %.1f GB. Expect an out-of-memory error. Try a smaller model "
+                "(about 3B parameters fits 6 GB), --algorithm qlora, or a shorter --max-seq-len.",
+                needed, largest,
+            )
+        if plan.mode == "ddp" or len(plan.devices) < len(gpus):
+            console.print(f"[green]Using {len(plan.devices)} of {len(gpus)} GPU(s)[/green] ({plan.mode})")
+            return launch_workers(plan, argv)
 
     backend = choose_backend(args, algo)
     with timer("model load"):
@@ -1198,7 +1463,11 @@ def run(argv: Sequence[str] | None = None) -> int:
 
     effective_batch = args.batch_size * args.grad_accum
     # The Trainer's own arithmetic: a part-filled final batch is still a step.
-    steps_per_pass = max(1, math.ceil(math.ceil(len(train_corpus) / args.batch_size) / args.grad_accum))
+    ranks = int(os.environ.get("WORLD_SIZE", 1))
+    effective_batch *= ranks
+    steps_per_pass = max(
+        1, math.ceil(math.ceil(math.ceil(len(train_corpus) / ranks) / args.batch_size) / args.grad_accum)
+    )
     step_limited = bool(args.max_steps and args.max_steps > 0)
     total_steps = args.max_steps if step_limited else math.ceil(steps_per_pass * args.epochs)
     total_steps = max(total_steps, 1)
@@ -1217,6 +1486,8 @@ def run(argv: Sequence[str] | None = None) -> int:
     table.add_column(style="dim", justify="right")
     table.add_column(style="bold")
     table.add_row("backend", backend)
+    if os.environ.get("PERSMODEL_GPU_PLAN"):
+        table.add_row("gpus", os.environ["PERSMODEL_GPU_PLAN"])
     table.add_row("base model", str(args.base_model))
     table.add_row("quantisation", "4-bit NF4" if args.load_in_4bit else ("8-bit" if args.load_in_8bit else "16-bit"))
     table.add_row("context", f"{ctx_meta.get('native_context')} -> {ctx_meta.get('target_context')} "
@@ -1279,7 +1550,11 @@ def run(argv: Sequence[str] | None = None) -> int:
         group_by_length=not args.packing,
         remove_unused_columns=False,
         dataloader_pin_memory=torch.cuda.is_available(),
-        dataloader_num_workers=2,
+        # Laptop-class machines keep the CPU cool and free; servers feed the GPUs harder.
+        dataloader_num_workers=(2 if profile in {"cpu", "tiny", "small"}
+                                else max(2, min(8, (os.cpu_count() or 4) // (2 * ranks)))),
+        ddp_find_unused_parameters=False,
+        use_cpu=not torch.cuda.is_available(),
         neftune_noise_alpha=args.neftune_alpha or None,
         label_names=["labels"],
     )
@@ -1319,6 +1594,8 @@ def run(argv: Sequence[str] | None = None) -> int:
     callbacks: list[Any] = [progress]
     if algo.key == "adalora":
         callbacks.append(make_adalora_callback())
+    if args.max_gpu_temp and torch.cuda.is_available():
+        callbacks.append(make_thermal_callback(args.max_gpu_temp))
     trainer = transformers.Trainer(
         model=model,
         args=training_args,
@@ -1359,6 +1636,9 @@ def run(argv: Sequence[str] | None = None) -> int:
         f"{result.metrics.get('train_loss', float('nan')):.4f} in "
         f"{result.metrics.get('train_runtime', 0)/60:.1f} min"
     )
+
+    if RANK > 0:
+        return 0  # rank 0 writes the one copy of the results
 
     with timer("save"):
         trainer.save_model(str(output_dir))

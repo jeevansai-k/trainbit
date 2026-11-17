@@ -26,6 +26,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import struct
 import sys
 import time
@@ -44,6 +45,7 @@ from persmodel.common import (
     add_offline_flags,
     apply_offline,
     free_cuda,
+    gpu_telemetry,
     has_module,
     hf_local_only,
     offline_banner,
@@ -145,7 +147,10 @@ class MemoryPolicy:
     @classmethod
     def for_profile(cls, profile: str, *, heavy: bool = False) -> "MemoryPolicy":
         """``heavy`` marks FLUX/SD3/video pipelines, which need more headroom."""
-        if profile in {"cpu", "tiny"}:
+        if profile == "cpu":
+            # Offloading needs a GPU, and fp16 is only slow and fragile on a CPU.
+            return cls(attention_slicing=True, dtype="float32")
+        if profile == "tiny":
             return cls(sequential_offload=True, attention_slicing=True)
         if profile == "small":
             return cls(sequential_offload=heavy, model_offload=not heavy)
@@ -265,7 +270,7 @@ def load_video_pipeline(args: argparse.Namespace, policy: MemoryPolicy):
             if path.is_file():
                 # Single-file SD1.5 checkpoint -> convert, then attach the adapter.
                 base = diffusers.StableDiffusionPipeline.from_single_file(
-                    str(path), torch_dtype=dtype, use_safetensors=True
+                    str(path), torch_dtype=dtype, use_safetensors=True, **hf_local_only()
                 )
                 pipe = diffusers.AnimateDiffPipeline(
                     vae=base.vae, text_encoder=base.text_encoder, tokenizer=base.tokenizer,
@@ -424,12 +429,22 @@ def read_prompts(args: argparse.Namespace) -> list[str]:
 # --------------------------------------------------------------------------- #
 
 
-def generate_images(args: argparse.Namespace, policy: MemoryPolicy) -> list[Path]:
+def automatic_size(pipe: Any, profile: str) -> str:
+    """The resolution a pipeline was trained for, reduced only if memory demands."""
+    if "XL" not in type(pipe).__name__ and "Flux" not in type(pipe).__name__ and "3" not in type(pipe).__name__:
+        return "512x512"
+    return "768x768" if profile in {"cpu", "tiny"} else "1024x1024"
+
+
+def generate_images(args: argparse.Namespace, policy: MemoryPolicy, profile: str) -> list[Path]:
     torch = require("torch", why="diffusion")
     pipe, arch = load_image_pipeline(args, policy)
     prompts = read_prompts(args)
     out_dir = ensure_dir(args.out_dir)
 
+    if args.size == "auto":
+        args.size = automatic_size(pipe, profile)
+        console.print(f"[dim]Image size: {args.size}[/dim]")
     try:
         width, height = (int(v) for v in args.size.lower().split("x"))
     except ValueError:
@@ -614,7 +629,7 @@ def build_parser() -> argparse.ArgumentParser:
     g = p.add_argument_group("sampling")
     g.add_argument("--steps", type=int, default=30)
     g.add_argument("--cfg", type=float, default=6.0, help="Guidance scale (FLUX-schnell: ~0).")
-    g.add_argument("--size", default="1024x1024", help="WxH, multiples of 8.")
+    g.add_argument("--size", default="auto", help="WxH in multiples of 8, or 'auto' for the model's own.")
     g.add_argument("--n", type=int, default=1, help="Images per prompt.")
     g.add_argument("--seed", type=int, default=-1, help="-1 picks a random base seed.")
     g.add_argument("--scheduler", default="dpmpp_2m_k", choices=["default", *SCHEDULERS])
@@ -632,7 +647,7 @@ def build_parser() -> argparse.ArgumentParser:
 
     g = p.add_argument_group("runtime")
     g.add_argument("--out-dir", "-o", default="out/media")
-    g.add_argument("--memory", choices=["auto", "tiny", "small", "mid", "large"], default="auto",
+    g.add_argument("--memory", choices=["auto", "tiny", "small", "mid", "large", "huge"], default="auto",
                    help="Override the VRAM policy detected from the GPU.")
     g.add_argument("--dtype", choices=["auto", "float16", "bfloat16", "float32"], default="auto")
     g.add_argument("--safety-checker", choices=["keep", "off"], default="keep",
@@ -655,6 +670,12 @@ def run(argv: Sequence[str] | None = None) -> int:
     banner("Stage 5 - Media generation", "diffusers: images (SDXL/SD1.5/FLUX) and video")
     offline_banner()
 
+    # One pipeline runs on one GPU, so make sure it is the strongest one.
+    cards = gpu_telemetry()
+    if len(cards) > 1 and "CUDA_VISIBLE_DEVICES" not in os.environ:
+        os.environ["CUDA_DEVICE_ORDER"] = "PCI_BUS_ID"
+        os.environ["CUDA_VISIBLE_DEVICES"] = str(max(cards, key=lambda g: g.total_gb).index)
+
     profile = print_environment()
     if args.memory != "auto":
         profile = args.memory
@@ -668,7 +689,7 @@ def run(argv: Sequence[str] | None = None) -> int:
         policy.dtype = "float16"
 
     with timer(f"{args.task} generation"):
-        written = generate_images(args, policy) if args.task == "image" else generate_video(args, policy)
+        written = generate_images(args, policy, profile) if args.task == "image" else generate_video(args, policy)
 
     table = Table(title="Output", title_style="bold cyan")
     table.add_column("file")

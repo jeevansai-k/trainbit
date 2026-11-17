@@ -10,11 +10,14 @@ process's own structured events, not by an animation.
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import time
 from datetime import datetime
 from pathlib import Path
 from typing import Any
 
+from rich.errors import MarkupError
+from rich.markup import escape
 from rich.text import Text
 from textual import on, work
 from textual.app import App, ComposeResult
@@ -24,8 +27,8 @@ from textual.message import Message
 from textual.widgets import Footer, Input, RichLog, Select, Static, Switch
 
 from persmodel import sources as src
-from persmodel.common import gpu_info, is_offline, primary_gpu
-from persmodel.finetune import ALGORITHMS, AUTO_BLURB, OPTIMIZERS
+from persmodel.common import GPUInfo, gpu_telemetry, is_offline, vram_profile
+from persmodel.finetune import ALGORITHMS, AUTO_BLURB, OPTIMIZERS, SUGGESTED_BASES
 from persmodel.runner import (
     STAGE_LABELS,
     STAGE_ORDER,
@@ -47,6 +50,7 @@ from persmodel.tui.widgets import (
 )
 
 HERE = Path(__file__).resolve().parent
+DEFAULT_BASE = SUGGESTED_BASES["tiny"]
 
 LOG_TONE = {
     "": C["muted"],
@@ -122,6 +126,8 @@ class PersmodelApp(App[None]):
         self.cursor = 0
         self.follow = True
         self.vram_history: list[float] = []
+        self.gpu_label = "no gpu"
+        self.base_suggested = False
 
     # -- layout ------------------------------------------------------------ #
 
@@ -138,7 +144,7 @@ class PersmodelApp(App[None]):
                     with Horizontal(classes="field-row"):
                         yield Static("base model", classes="field-label")
                         yield Input(
-                            value="unsloth/Llama-3.2-3B-Instruct",
+                            value=DEFAULT_BASE,
                             id="f-base", compact=True,
                         )
                     with Horizontal(id="f-algo-row", classes="field-row"):
@@ -159,7 +165,7 @@ class PersmodelApp(App[None]):
                         yield Input(value="2", id="f-times", type="integer", compact=True)
                     with Horizontal(classes="field-row"):
                         yield Static("context", classes="field-label")
-                        yield Input(value="4096", id="f-seq", type="integer", compact=True)
+                        yield Input(placeholder="auto", id="f-seq", type="integer", compact=True)
                     with Horizontal(classes="field-row"):
                         yield Static("rope", classes="field-label")
                         yield Select(
@@ -232,8 +238,7 @@ class PersmodelApp(App[None]):
     def tick(self) -> None:
         job = self.runner.current
         clock = datetime.now().strftime("%H:%M:%S")
-        gpu = primary_gpu()
-        name = gpu.name.replace("NVIDIA GeForce ", "") if gpu else "no gpu"
+        name = self.gpu_label
 
         bar = Text()
         bar.append(" ◆ ", style=f"{C['accent']} bold")
@@ -273,7 +278,16 @@ class PersmodelApp(App[None]):
             )
 
     def refresh_hardware(self) -> None:
-        gpus = gpu_info()
+        self.run_worker(self._poll_gpus, thread=True, exclusive=True, group="gpus", exit_on_error=False)
+
+    def _poll_gpus(self) -> None:
+        self._from_thread(self._show_gpus, gpu_telemetry())
+
+    def _from_thread(self, callback: Any, *args: Any) -> None:
+        with contextlib.suppress(RuntimeError):  # the app closed mid-poll
+            self.call_from_thread(callback, *args)
+
+    def _show_gpus(self, gpus: list[GPUInfo]) -> None:
         block = self.query_one("#hw-stats", StatBlock)
         gauge = self.query_one("#vram-gauge", Gauge)
         spark = self.query_one("#vram-spark", Sparkline)
@@ -284,17 +298,28 @@ class PersmodelApp(App[None]):
             block.show([Stat("mode", "cpu only", C["warn"])])
             return
 
-        g = gpus[0]
-        used = max(0.0, g.total_gb - g.free_gb)
-        frac = used / g.total_gb if g.total_gb else 0.0
+        strongest = max(gpus, key=lambda g: g.total_gb)
+        model = strongest.name.replace("NVIDIA GeForce ", "")
+        self.gpu_label = model if len(gpus) == 1 else f"{len(gpus)} x {model}"
+        if not self.base_suggested:
+            # Only ever replaces the untouched starting value.
+            self.base_suggested = True
+            field = self.query_one("#f-base", Input)
+            if field.value == DEFAULT_BASE:
+                field.value = SUGGESTED_BASES[vram_profile(strongest)]
+
+        total = sum(g.total_gb for g in gpus)
+        free = sum(g.free_gb for g in gpus)
+        used = max(0.0, total - free)
+        frac = used / total if total else 0.0
         self.vram_history.append(frac)
         del self.vram_history[:-24]
 
-        gauge.show("vram", frac, f"{used:.1f}/{g.total_gb:.0f}G")
+        gauge.show("vram", frac, f"{used:.1f}/{total:.0f}G")
         spark.show("hist", self.vram_history, f"{frac*100:.0f}%")
         block.show([
-            Stat("device", g.name.replace("NVIDIA GeForce ", "")[:22], C["cyan"]),
-            Stat("free", f"{g.free_gb:.1f} GB", C["text"]),
+            Stat("device", self.gpu_label[:22], C["cyan"]),
+            Stat("free", f"{free:.1f} GB", C["text"]),
         ])
 
     # -- rendering --------------------------------------------------------- #
@@ -308,8 +333,16 @@ class PersmodelApp(App[None]):
         out.write(text, scroll_end=self.follow)
 
     def refresh_sources(self) -> None:
-        self.sources = src.summary()
+        # Counting files on a big or slow disk can take minutes: never on the UI.
+        self.run_worker(self._scan_sources, thread=True, exclusive=True, group="sources", exit_on_error=False)
+
+    def _scan_sources(self) -> None:
+        self._from_thread(self._show_sources, src.summary())
+
+    def _show_sources(self, summary: dict[str, Any]) -> None:
+        self.sources = summary
         items = self.sources["sources"]
+        self.cursor = min(self.cursor, max(len(items) - 1, 0))
         self.cursor = max(0, min(self.cursor, len(items) - 1)) if items else 0
         self.query_one(SourceList).show(items, self.cursor)
 
@@ -365,12 +398,15 @@ class PersmodelApp(App[None]):
         try:
             await self.runner.start(stage, self.params())
         except StageError as exc:
-            plain = Text.from_markup(str(exc)).plain
+            try:
+                plain = Text.from_markup(str(exc)).plain
+            except MarkupError:  # the message quotes something the user typed
+                plain = str(exc)
             self.log_line(plain, "err")
-            self.notify(plain, severity="error", timeout=6)
+            self.notify(plain, severity="error", timeout=6, markup=False)
         except Exception as exc:
             self.log_line(f"could not start {stage}: {exc}", "err")
-            self.notify(f"could not start {stage}", severity="error")
+            self.notify(f"could not start {stage}", severity="error", markup=False)
 
     def action_abort(self) -> None:
         if not self.runner.busy:
@@ -388,15 +424,13 @@ class PersmodelApp(App[None]):
     def _picked(self, path: str | None) -> None:
         if not path:
             return
-        current = [s["path"] for s in self.sources["sources"]]
+        current = src.load()  # the on-screen list may still be counting
         if path in current:
             self.notify("Already selected.")
             return
         src.save([*current, path])
         self.refresh_sources()
-        self.log_line(
-            f"added {path} — {self.sources['total_files']:,} documents referenced", "ok"
-        )
+        self.log_line(f"added {path}", "ok")
 
     def action_remove_source(self) -> None:
         items = self.sources["sources"]
@@ -475,7 +509,7 @@ class PersmodelApp(App[None]):
         self.refresh_pipeline()
         self.tick()          # repaint now rather than up to a second later
         if job.status == "running":
-            self.query_one("#p-operation").border_subtitle = job.summary[:40]
+            self.query_one("#p-operation").border_subtitle = escape(job.summary[:40])
             return
 
         self.query_one("#p-operation").border_subtitle = ""

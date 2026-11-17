@@ -16,6 +16,7 @@ from __future__ import annotations
 import argparse
 import contextlib
 import fnmatch
+import json
 import os
 import sys
 import threading
@@ -68,9 +69,26 @@ def has_weights(path: Path) -> bool:
     return any(any(path.glob(pat)) or any(path.glob(f"**/{pat}")) for pat in WEIGHT_GLOBS)
 
 
+def missing_shards(path: Path) -> list[str]:
+    """Weight files that the model's own index lists but the disk does not have.
+
+    An interrupted download of a large model leaves some shards behind, which
+    looks like a finished model until training reaches for the rest.
+    """
+    missing: set[str] = set()
+    for index in ("model.safetensors.index.json", "pytorch_model.bin.index.json"):
+        try:
+            data = json.loads((path / index).read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            continue
+        weight_map = data.get("weight_map") or {}
+        missing.update(n for n in set(weight_map.values()) if not (path / n).exists())
+    return sorted(missing)
+
+
 def is_complete(path: Path) -> bool:
-    """True when a directory holds both a config and actual weights."""
-    return (path / "config.json").exists() and has_weights(path)
+    """True when a directory holds a config and every one of its weight files."""
+    return (path / "config.json").exists() and has_weights(path) and not missing_shards(path)
 
 
 def dir_bytes(path: Path) -> int:
@@ -127,7 +145,7 @@ def download(repo_id: str, target: Path, *, ignore: Sequence[str], total_bytes: 
                 repo_id=repo_id,
                 local_dir=str(target),
                 ignore_patterns=list(ignore),
-                max_workers=4,
+                max_workers=min(16, max(4, os.cpu_count() or 4)),
             )
         except Exception as exc:
             result["error"] = exc
@@ -222,7 +240,7 @@ def run(argv: Sequence[str] | None = None) -> int:
                 table.add_row(
                     f"[yellow]{name}[/yellow]",
                     f"[yellow]{human_bytes(size)}[/yellow]",
-                    "[yellow]no weight files - tokenizer only[/yellow]",
+                    "[yellow]incomplete - weight files are missing[/yellow]",
                 )
         console.print(table)
         if incomplete:

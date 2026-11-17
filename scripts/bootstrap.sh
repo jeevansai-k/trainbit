@@ -7,7 +7,7 @@
 #   ./scripts/bootstrap.sh --tui --train   # pick groups
 #
 # Groups:  --tui --train --gguf --media --unsloth --flash-attn   (core is implied)
-# Options: --cuda cu124|cu121|cu126|cpu   --venv PATH   --no-venv   --dry-run
+# Options: --cuda cu128|cu126|cu124|cu121|cpu   --venv PATH   --no-venv   --dry-run
 #
 set -Eeuo pipefail
 
@@ -175,22 +175,28 @@ spin "upgrading pip · setuptools · wheel" "${PIP[@]}" install --quiet --upgrad
 # ── 3. accelerator ──────────────────────────────────────────────────────────
 step "Detecting accelerator"
 if [[ -z "$CUDA_TAG" ]]; then
-    if command -v nvidia-smi >/dev/null 2>&1; then
+    if nvidia-smi -L >/dev/null 2>&1; then
+        GPU_COUNT="$(nvidia-smi -L | wc -l)"
         GPU_NAME="$(nvidia-smi --query-gpu=name --format=csv,noheader | head -1)"
         GPU_MEM="$(nvidia-smi --query-gpu=memory.total --format=csv,noheader,nounits | head -1)"
         DRIVER="$(nvidia-smi --query-gpu=driver_version --format=csv,noheader | head -1)"
         MAJOR="${DRIVER%%.*}"
-        if   (( MAJOR >= 550 )); then CUDA_TAG="cu124"
+        # Newer cards (RTX 50 series onward) cannot run on older CUDA builds.
+        if   (( MAJOR >= 570 )); then CUDA_TAG="cu128"
+        elif (( MAJOR >= 560 )); then CUDA_TAG="cu126"
+        elif (( MAJOR >= 550 )); then CUDA_TAG="cu124"
         elif (( MAJOR >= 525 )); then CUDA_TAG="cu121"
         else CUDA_TAG="cpu"; warn "driver $DRIVER is old — installing CPU torch"; fi
-        say "${GRN}${OK}${R} $GPU_NAME  ${D}${GPU_MEM} MiB · driver $DRIVER${R}"
+        say "${GRN}${OK}${R} ${GPU_COUNT} x $GPU_NAME  ${D}${GPU_MEM} MiB · driver $DRIVER${R}"
         say "${D}   torch wheels: $CUDA_TAG${R}"
         record "gpu" ok "$GPU_NAME (${GPU_MEM} MiB)"
-        if (( GPU_MEM < 8000 )); then
-            note "under 8 GB — defaults in configs/default.yaml are already tuned for this"
-        fi
     else
-        CUDA_TAG="cpu"; warn "no nvidia-smi — CPU-only install"
+        CUDA_TAG="cpu"
+        if command -v nvidia-smi >/dev/null 2>&1; then
+            warn "NVIDIA driver is installed but not running — reboot, then re-run this. Using CPU torch for now"
+        else
+            warn "no NVIDIA GPU found — CPU-only install"
+        fi
         record "gpu" warn "none detected"
     fi
 else

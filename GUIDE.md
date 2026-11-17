@@ -3,7 +3,7 @@
 ## What this project is
 
 A complete offline pipeline that turns **your own documents** into **your own
-local AI model**, plus a browser control panel to drive it.
+local AI model**, plus a terminal console to drive it.
 
 The chain, in one line:
 
@@ -356,6 +356,35 @@ under its technical name, and also accepts a fraction such as `0.5`.
 - Each training run starts again from the base model and replaces what is in its
   output folder. After retraining, compile the GGUF again: it notices the model
   changed and rebuilds it.
+
+---
+
+## Your hardware: a 6 GB laptop or a big server
+
+You do not need to set anything. Every stage looks at your machine when it starts
+and picks safe settings for it.
+
+**On a 6 GB laptop GPU (like the RTX 3050)** it will:
+
+- train with QLoRA, a compressed model, so it fits in 6 GB
+- use a 4096-token window and a batch of 1
+- **pause training when the GPU reaches 83 C** and carry on once it has cooled
+  to 73 C, so long runs do not cook the laptop
+- keep background CPU work light
+
+What fits on 6 GB: models of about **3B parameters**, such as
+`unsloth/Llama-3.2-3B-Instruct`. An 8B model does not fit for training.
+persmodel warns you before loading one, rather than crashing minutes later.
+
+Change the heat limit with `--max-gpu-temp 80`. Use a lower number for a hotter
+laptop, and `0` to turn the guard off.
+
+**On a bigger GPU** it uses more: 16-bit instead of compressed once the card is
+large enough, bigger batches, and a longer window.
+
+**With several GPUs** it trains on all of them at once, each taking a share of
+the data, which is faster. If a model is too big for any one GPU, it splits the
+model across them instead. `--gpus 2` limits how many it uses.
 
 ---
 

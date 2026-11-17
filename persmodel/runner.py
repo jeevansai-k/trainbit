@@ -80,7 +80,7 @@ ALLOWED_QUANTS = {
     "Q2_K", "Q3_K_M", "Q4_0", "Q4_K_M", "Q5_K_M",
     "Q6_K", "Q8_0", "IQ4_XS", "IQ3_M", "F16", "BF16",
 }
-ALLOWED_ROPE = {"none", "linear", "dynamic", "yarn", "longrope"}
+ALLOWED_ROPE = {"none", "linear", "dynamic", "yarn"}
 ALLOWED_ALGORITHMS = {"auto", *ALGORITHMS}
 ALLOWED_OPTIMIZERS = {"auto", *OPTIMIZERS}
 MAX_TRAIN_TIMES = 10_000
@@ -195,17 +195,20 @@ def build_command(stage: str, params: dict[str, Any]) -> tuple[list[str], str]:
         if optimizer not in ALLOWED_OPTIMIZERS:
             raise StageError(f"Unsupported optimizer '{optimizer}'.")
         times = _train_times(params)
-        seq = _i(params, "max_seq_len", 4096, 256, 1_048_576)
         argv = base + [
             "--dataset", str(CORPUS),
             "--base-model", base_model,
-            "--max-seq-len", str(seq),
             "--rope-scaling", rope,
             "--algorithm", algorithm,
             "--optim", optimizer,
             "--times", str(times),
             "--output", str(ADAPTER_DIR),
         ]
+        # Left blank, the stage picks what suits this GPU and this model.
+        seq = "auto"
+        if str(params.get("max_seq_len") or "").strip():
+            seq = str(_i(params, "max_seq_len", 4096, 256, 1_048_576))
+            argv += ["--max-seq-len", seq]
         val = CORPUS.with_suffix(".val.jsonl")
         if val.exists():
             argv += ["--eval-dataset", str(val)]
@@ -245,7 +248,7 @@ def build_command(stage: str, params: dict[str, Any]) -> tuple[list[str], str]:
             "--prompt", prompt,
             "--out-dir", str(MEDIA_DIR),
             "--steps", str(_i(params, "steps", 30, 1, 200)),
-            "--size", _s(params, "size", "768x768"),
+            "--size", _s(params, "size", "auto"),
             "--n", str(_i(params, "count", 1, 1, 16)),
         ]
         return argv, f"{prompt[:52]}"
@@ -329,12 +332,13 @@ class Runner:
         self._proc: asyncio.subprocess.Process | None = None
         self._pump: asyncio.Task | None = None
         self._events: asyncio.Task | None = None
+        self._starting = False
 
     # -- state -------------------------------------------------------------- #
 
     @property
     def busy(self) -> bool:
-        return self.current is not None
+        return self.current is not None or self._starting
 
     def stage_states(self) -> dict[str, str]:
         """idle = never run, ready = produced output, error = failed."""
@@ -355,13 +359,15 @@ class Runner:
     async def start(self, stage: str, params: dict[str, Any]) -> Job:
         if stage not in STAGE_LABELS:
             raise StageError(f"Unknown stage '{stage}'.")
-        if self.current is not None:
-            raise StageError(
-                f"{STAGE_LABELS[self.current.stage]} is already running. "
-                "Abort it first."
-            )
+        if self.busy:
+            raise StageError("A stage is already running. Abort it first.")
 
-        argv, summary = build_command(stage, params)
+        # Off the event loop: ingest counts every selected file before it starts.
+        self._starting = True
+        try:
+            argv, summary = await asyncio.to_thread(build_command, stage, params)
+        finally:
+            self._starting = False
         job = Job(id=uuid.uuid4().hex[:8], stage=stage, argv=argv, summary=summary)
         self.current = job
 
@@ -402,6 +408,9 @@ class Runner:
                 stderr=asyncio.subprocess.STDOUT,
                 start_new_session=True,
                 pass_fds=(event_w,),
+                # Progress bars rewrite one line with \r, never ending it; on a
+                # long model load that outgrows the default 64 KiB line limit.
+                limit=2**24,
             )
         except BaseException:
             os.close(event_r)
@@ -483,7 +492,7 @@ class Runner:
                 if not raw:
                     break
                 # rstrip(): COLUMNS makes rich pad every line to full width.
-                line = raw.decode("utf-8", "replace").rstrip()
+                line = raw.decode("utf-8", "replace").rstrip().rsplit("\r", 1)[-1].rstrip()
                 if not line.strip():
                     continue
                 if line.startswith(EVENT_PREFIX):
