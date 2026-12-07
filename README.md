@@ -1,6 +1,6 @@
 <div align="center">
 
-# persmodel
+# trainbit
 
 **Turn your own documents into your own local AI. Nothing leaves the machine.**
 
@@ -51,7 +51,7 @@ Stage 0 is the **only** one that opens a socket. Everything else refuses to.
  'lineColor':'#7E8698','clusterBkg':'#0C0E14','clusterBorder':'#232735',
  'fontFamily':'ui-monospace, monospace','fontSize':'14px'}}}%%
 flowchart TD
-    YOU(["you"]):::ui --> UI["persmodel console<br/><i>or any stage CLI</i>"]:::ui
+    YOU(["you"]):::ui --> UI["trainbit console<br/><i>or any stage CLI</i>"]:::ui
 
     UI -.->|"spawns a real process per stage"| PIPE
 
@@ -129,7 +129,7 @@ Need something new? `--allow-download` on any stage lifts the seal for that run.
 ## Quick start
 
 ```bash
-git clone <your-fork> persmodel && cd persmodel
+git clone <your-fork> trainbit && cd trainbit
 ./scripts/bootstrap.sh --all
 source .venv/bin/activate
 python -m persmodel
@@ -161,7 +161,7 @@ thing that tells you what your GPU is and what it just installed:
 
 ```
    ┌────────────────────────────────────────────────────────────┐
-   │ persmodel · installer                                      │
+   │ trainbit · installer                                       │
    │ local AI pipeline + console                                │
    └────────────────────────────────────────────────────────────┘
 
@@ -184,7 +184,7 @@ python -m persmodel
 ```
 
 ```
- ◆ persmodel · console    ● idle   ⛓ offline    12 docs    RTX 3050 6GB    16:41
+ ◆ trainbit · console     ● idle   ⛓ offline    12 docs    RTX 3050 6GB    16:41
 ╭─ sources ──────────────────────╮ ╭─ pipeline ─────────────────────────────────╮
 │ ▸ archive          1,284       │ │  1 ●  ──▶  2 ○  ──▶  3 ○  ──▶  4 ○         │
 │   /home/you/Documents/archive  │ │  Ingest    Fine-tune  GGUF     Media        │

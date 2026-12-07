@@ -97,7 +97,7 @@ class StateChanged(Message):
 
 class PersmodelApp(App[None]):
     CSS_PATH = "app.tcss"
-    TITLE = "persmodel"
+    TITLE = "trainbit"
 
     BINDINGS = [
         Binding("1", "run('ingest')", "ingest"),
@@ -228,7 +228,7 @@ class PersmodelApp(App[None]):
         self.refresh_hardware()
         self.tick()
 
-        self.log_line("persmodel console ready", "sys")
+        self.log_line("trainbit console ready", "sys")
         self.log_line("sources are read in place — no documents are copied", "dim")
 
     async def on_unmount(self) -> None:
@@ -243,7 +243,7 @@ class PersmodelApp(App[None]):
 
         bar = Text()
         bar.append(" ◆ ", style=f"{C['accent']} bold")
-        bar.append("persmodel", style=f"{C['text']} bold")
+        bar.append("trainbit", style=f"{C['text']} bold")
         bar.append(" · ", style=C["track"])
         bar.append("console", style=C["dim"])
         bar.append("    ")

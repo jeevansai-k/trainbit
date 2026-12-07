@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>persmodel · system architecture</title>
+<title>trainbit · system architecture</title>
 <style>
 /* Self-contained on purpose: a project that runs with the network unplugged
    should not need a CDN to explain itself. No external fonts, no scripts. */
@@ -115,7 +115,7 @@ aside .hint{color:var(--dim);font-size:12px;line-height:1.5}
 
 <header>
   <div class="brand">
-    <h1>persmodel</h1>
+    <h1>trainbit</h1>
     <span>system architecture</span>
   </div>
   <div class="legend">
@@ -128,7 +128,7 @@ aside .hint{color:var(--dim);font-size:12px;line-height:1.5}
 
 <main>
   <div id="stage">
-    <svg id="svg" role="img" aria-label="persmodel architecture diagram">
+    <svg id="svg" role="img" aria-label="trainbit architecture diagram">
       <defs>
         <marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6"
                 markerHeight="6" orient="auto-start-reverse">
@@ -163,7 +163,7 @@ aside .hint{color:var(--dim);font-size:12px;line-height:1.5}
   </div>
 
   <aside id="panel">
-    <h2 id="p-title">persmodel</h2>
+    <h2 id="p-title">trainbit</h2>
     <span class="kind" id="p-kind">overview</span>
     <p id="p-desc">
       Click any node to see what it does, what it reads and writes, and the
@@ -420,7 +420,7 @@ function clear() {
   selected = null;
   for (const e of edgeEls) e.el.classList.remove('hot', 'dim');
   for (const [, g] of nodeEls) g.classList.remove('dim', 'sel');
-  P.title.textContent = 'persmodel';
+  P.title.textContent = 'trainbit';
   P.kind.textContent = 'overview';
   P.desc.textContent = 'Click any node to see what it does, what it reads and writes, and the command that drives it. Drag to pan, scroll to zoom.';
   P.body.innerHTML = '';

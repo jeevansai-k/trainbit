@@ -716,7 +716,7 @@ def apply_offline(args: Any) -> bool:
 def explain_missing_local(spec: str, *, what: str = "model") -> str:
     """The message shown when something is not on disk and we are offline."""
     return (
-        f"{what.capitalize()} '{spec}' is not available locally and persmodel is "
+        f"{what.capitalize()} '{spec}' is not available locally and trainbit is "
         f"running offline.\n"
         f"    Fetch it once, deliberately:\n"
         f"        python -m persmodel.fetch {spec}\n"

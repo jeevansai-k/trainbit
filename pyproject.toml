@@ -1,5 +1,5 @@
 [project]
-name = "persmodel"
+name = "trainbit"
 version = "1.0.0"
 description = "Local personal-LLM pipeline: documents to a fine-tuned, quantised, tool-using model."
 requires-python = ">=3.10"
@@ -13,6 +13,7 @@ tui = ["textual>=8.2"]
 # missing-dependency guidance live. Pointing straight at the app
 # bypasses both, so `persmodel --check` would just launch the TUI.
 persmodel = "persmodel.__main__:main"
+trainbit = "persmodel.__main__:main"
 
 [build-system]
 requires = ["setuptools>=68"]

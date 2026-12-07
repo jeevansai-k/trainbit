@@ -48,7 +48,7 @@ banner() {
     local line; line="$(printf '─%.0s' $(seq 1 $((WIDTH-4))))"
     printf '\n'
     printf '   %s%s┌%s┐%s\n' "$B" "$VIO" "$line" "$R"
-    printf '   %s%s│%s %s %s│%s\n' "$B" "$VIO" "$R" "$(pad 'persmodel · installer' $((WIDTH-6)))" "$VIO" "$R"
+    printf '   %s%s│%s %s %s│%s\n' "$B" "$VIO" "$R" "$(pad 'trainbit · installer' $((WIDTH-6)))" "$VIO" "$R"
     printf '   %s%s│%s %s%s%s %s│%s\n' "$B" "$VIO" "$R" "$D" \
            "$(pad 'local AI pipeline + console' $((WIDTH-6)))" "$R" "$VIO" "$R"
     printf '   %s%s└%s┘%s\n\n' "$B" "$VIO" "$line" "$R"

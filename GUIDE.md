@@ -1,4 +1,4 @@
-# PERSMODEL — Step-by-step guide
+# TRAINBIT — Step-by-step guide
 
 ## What this project is
 
@@ -57,7 +57,7 @@ alone.
 ## Step 0 — Install
 
 ```bash
-cd persmodel
+cd trainbit
 ./scripts/bootstrap.sh --all
 source .venv/bin/activate
 ```
@@ -374,7 +374,7 @@ and picks safe settings for it.
 
 What fits on 6 GB: models of about **3B parameters**, such as
 `unsloth/Llama-3.2-3B-Instruct`. An 8B model does not fit for training.
-persmodel warns you before loading one, rather than crashing minutes later.
+trainbit warns you before loading one, rather than crashing minutes later.
 
 Change the heat limit with `--max-gpu-temp 80`. Use a lower number for a hotter
 laptop, and `0` to turn the guard off.

@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>persmodel — your documents, your model, offline</title>
+<title>trainbit — your documents, your model, offline</title>
 <meta name="description" content="A fully offline pipeline that turns your own documents into your own local AI model. Runs on a 6 GB laptop GPU and scales to multi-GPU servers.">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
@@ -192,7 +192,7 @@
 
 <nav aria-label="Main">
   <div class="wrap">
-    <a class="brand" href="#top">◆ <span>pers</span>model</a>
+    <a class="brand" href="#top">◆ <span>train</span>bit</a>
     <ul>
       <li><a href="#pipeline">Pipeline</a></li>
       <li><a href="#offline">Offline</a></li>
@@ -208,7 +208,7 @@
   <div class="wrap">
     <span class="eyebrow"><i></i>runs with the network unplugged</span>
     <h1>Your documents. <em>Your model.</em> Your machine.</h1>
-    <p class="lede">persmodel turns your own PDFs, notes and books into a personal AI model that runs locally, offline,
+    <p class="lede">trainbit turns your own PDFs, notes and books into a personal AI model that runs locally, offline,
       with no cloud and no API keys. It fits a 6 GB laptop GPU and scales up to multi-GPU servers.</p>
     <div class="cta">
       <a class="btn primary" href="#start">Get started →</a>
@@ -216,9 +216,9 @@
       <a class="btn" href="https://github.com/jeevansai-k/offline-models">View on GitHub</a>
     </div>
 
-    <div class="term" role="img" aria-label="The persmodel terminal console mid-training">
+    <div class="term" role="img" aria-label="The trainbit terminal console mid-training">
       <div class="term-bar"><b></b><b></b><b></b><span>./persmodel-console</span></div>
-<pre><span class="t-acc">◆ persmodel</span> · console    <span class="t-wa">◐ Fine-tune 47%</span>    <span class="t-acc">⛓ offline</span>    <span class="t-cy">1,238</span> docs    RTX 3050 6GB Laptop GPU
+<pre><span class="t-acc">◆ trainbit</span> · console    <span class="t-wa">◐ Fine-tune 47%</span>    <span class="t-acc">⛓ offline</span>    <span class="t-cy">1,238</span> docs    RTX 3050 6GB Laptop GPU
 
 <span class="t-dm">╭─ parameters ──────────────╮</span>  <span class="t-dm">╭─ pipeline ──────────────────────────────────────────╮</span>
 <span class="t-dm">│</span> base model  <span class="t-tx">Llama-3.2-3B</span>  <span class="t-dm">│</span>  <span class="t-dm">│</span>  <span class="t-ok">1 ●</span>  ──▶  <span class="t-wa">2 ◐</span>  ──▶  3 ○  ──▶  4 ○                       <span class="t-dm">│</span>
@@ -342,13 +342,30 @@
 
 <footer>
   <div class="wrap">
-    <span class="mono">◆ persmodel</span>
+    <span class="mono">◆ trainbit</span>
     <span><a href="https://github.com/jeevansai-k/offline-models">GitHub</a> · <a href="https://github.com/jeevansai-k/offline-models/blob/main/GUIDE.md">Guide</a> ·
       <a href="https://github.com/jeevansai-k/offline-models/blob/main/README.md">README</a> · <a href="architecture.html">Architecture</a></span>
   </div>
 </footer>
 
 <script>
+  // The same site is published from more than one repository; point every
+  // GitHub link, and the clone command, at the repository serving this copy.
+  (function () {
+    var m = location.hostname.match(/^([^.]+)\.github\.io$/);
+    var repo = location.pathname.split("/").filter(Boolean)[0];
+    if (!m || !repo) return;
+    var base = "github.com/" + m[1] + "/" + repo;
+    document.querySelectorAll('a[href*="github.com/jeevansai-k/offline-models"]').forEach(function (a) {
+      a.href = a.href.replace("github.com/jeevansai-k/offline-models", base);
+    });
+    document.querySelectorAll(".cmd").forEach(function (c) {
+      c.firstChild.textContent = c.firstChild.textContent
+        .replace("github.com/jeevansai-k/offline-models.git", base + ".git")
+        .replace("cd offline-models", "cd " + repo);
+    });
+  })();
+
   // Copy buttons for every command block; the leading "$ " is decoration, not part of the command.
   document.querySelectorAll(".cmd").forEach(function (block) {
     var button = document.createElement("button");

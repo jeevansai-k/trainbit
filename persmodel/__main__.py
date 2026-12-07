@@ -34,7 +34,7 @@ def _missing_dependency(exc: ImportError) -> int:
     name = getattr(exc, "name", None) or "a required package"
     lines = [
         "",
-        f"  The persmodel console needs '{name}', which is not installed in this",
+        f"  The trainbit console needs '{name}', which is not installed in this",
         "  interpreter.",
         "",
         f"    interpreter : {sys.executable}",
@@ -74,7 +74,7 @@ def _check() -> int:
     """Report everything that decides whether the console can run."""
     ok = True
     print()
-    print("  persmodel · environment check")
+    print("  trainbit · environment check")
     print("  " + "─" * 58)
 
     def row(label: str, value: str, good: bool | None = None) -> None:

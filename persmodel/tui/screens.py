@@ -214,7 +214,7 @@ class Help(ModalScreen[None]):
 
     def compose(self) -> ComposeResult:
         with Vertical(id="help"):
-            yield Label("persmodel — keys", id="help-title")
+            yield Label("trainbit — keys", id="help-title")
             with VerticalScroll():
                 yield Static(HELP_TEXT, id="help-body")
             yield Label("esc to close", id="help-foot")
