@@ -199,7 +199,7 @@
       <li><a href="#hardware">Hardware</a></li>
       <li><a href="#training">Training</a></li>
       <li><a href="#start">Quick start</a></li>
-      <li><a href="https://github.com/jeevansai-k/offline-models">GitHub</a></li>
+      <li><a href="https://github.com/jeevansai-k/trainbit">GitHub</a></li>
     </ul>
   </div>
 </nav>
@@ -213,7 +213,7 @@
     <div class="cta">
       <a class="btn primary" href="#start">Get started →</a>
       <a class="btn" href="architecture.html">Interactive architecture</a>
-      <a class="btn" href="https://github.com/jeevansai-k/offline-models">View on GitHub</a>
+      <a class="btn" href="https://github.com/jeevansai-k/trainbit">View on GitHub</a>
     </div>
 
     <div class="term" role="img" aria-label="The trainbit terminal console mid-training">
@@ -322,7 +322,7 @@
     <p class="sub">Linux, Python 3.10–3.12, and an NVIDIA GPU or just a CPU.</p>
     <div class="steps">
       <div class="q"><div class="n"></div><div><h3>Install</h3><p>Creates a virtual environment and installs everything.</p>
-        <div class="cmd">git clone https://github.com/jeevansai-k/offline-models.git && cd offline-models && ./scripts/bootstrap.sh --all</div></div></div>
+        <div class="cmd">git clone https://github.com/jeevansai-k/trainbit.git && cd trainbit && ./scripts/bootstrap.sh --all</div></div></div>
       <div class="q"><div class="n"></div><div><h3>Get a base model, once</h3><p>The only step that needs the internet.</p>
         <div class="cmd">python -m persmodel.fetch Felladrin/Llama-160M-Chat-v1</div></div></div>
       <div class="q"><div class="n"></div><div><h3>Turn your documents into training data</h3><p>Files are read where they are; nothing is copied.</p>
@@ -336,15 +336,15 @@
     </div>
     <p class="note"><strong>Honest expectations.</strong> Fine-tuning teaches an existing model your material; it doesn't make a small model smart.
       A model trained from scratch on a personal archive learns its vocabulary and style, not general knowledge. The
-      <a href="https://github.com/jeevansai-k/offline-models/blob/main/GUIDE.md">step-by-step guide</a> explains which path to take.</p>
+      <a href="https://github.com/jeevansai-k/trainbit/blob/main/GUIDE.md">step-by-step guide</a> explains which path to take.</p>
   </div>
 </section>
 
 <footer>
   <div class="wrap">
     <span class="mono">◆ trainbit</span>
-    <span><a href="https://github.com/jeevansai-k/offline-models">GitHub</a> · <a href="https://github.com/jeevansai-k/offline-models/blob/main/GUIDE.md">Guide</a> ·
-      <a href="https://github.com/jeevansai-k/offline-models/blob/main/README.md">README</a> · <a href="architecture.html">Architecture</a></span>
+    <span><a href="https://github.com/jeevansai-k/trainbit">GitHub</a> · <a href="https://github.com/jeevansai-k/trainbit/blob/main/GUIDE.md">Guide</a> ·
+      <a href="https://github.com/jeevansai-k/trainbit/blob/main/README.md">README</a> · <a href="architecture.html">Architecture</a></span>
   </div>
 </footer>
 
@@ -356,13 +356,13 @@
     var repo = location.pathname.split("/").filter(Boolean)[0];
     if (!m || !repo) return;
     var base = "github.com/" + m[1] + "/" + repo;
-    document.querySelectorAll('a[href*="github.com/jeevansai-k/offline-models"]').forEach(function (a) {
-      a.href = a.href.replace("github.com/jeevansai-k/offline-models", base);
+    document.querySelectorAll('a[href*="github.com/jeevansai-k/trainbit"]').forEach(function (a) {
+      a.href = a.href.replace("github.com/jeevansai-k/trainbit", base);
     });
     document.querySelectorAll(".cmd").forEach(function (c) {
       c.firstChild.textContent = c.firstChild.textContent
-        .replace("github.com/jeevansai-k/offline-models.git", base + ".git")
-        .replace("cd offline-models", "cd " + repo);
+        .replace("github.com/jeevansai-k/trainbit.git", base + ".git")
+        .replace("cd trainbit", "cd " + repo);
     });
   })();
 
