@@ -1,0 +1,370 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>persmodel — your documents, your model, offline</title>
+<meta name="description" content="A fully offline pipeline that turns your own documents into your own local AI model. Runs on a 6 GB laptop GPU and scales to multi-GPU servers.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600&family=JetBrains+Mono:wght@400;500;700&display=swap" rel="stylesheet">
+<style>
+  :root {
+    --bg: #08090d;
+    --surface: #10121a;
+    --surface2: #161925;
+    --border: #262a3a;
+    --text: #e8eaf0;
+    --muted: #9ba3b4;
+    --dim: #7e8698;
+    --accent: #7c6bf5;
+    --accenthi: #a99bff;
+    --cyan: #22d3ee;
+    --ok: #34d399;
+    --warn: #f5b544;
+    --mono: "JetBrains Mono", ui-monospace, "SFMono-Regular", Menlo, monospace;
+    --sans: "IBM Plex Sans", system-ui, -apple-system, "Segoe UI", sans-serif;
+    --max: 1120px;
+  }
+  * { box-sizing: border-box; }
+  html { scroll-behavior: smooth; }
+  body {
+    margin: 0;
+    background: var(--bg);
+    color: var(--text);
+    font: 16px/1.65 var(--sans);
+    -webkit-font-smoothing: antialiased;
+  }
+  a { color: var(--accenthi); text-decoration: none; }
+  a:hover { color: var(--cyan); }
+  a:focus-visible, button:focus-visible { outline: 2px solid var(--cyan); outline-offset: 3px; border-radius: 4px; }
+  code, pre, .mono { font-family: var(--mono); }
+  .wrap { max-width: var(--max); margin: 0 auto; padding: 0 24px; }
+
+  /* nav */
+  nav {
+    position: sticky; top: 0; z-index: 10;
+    background: rgba(8, 9, 13, 0.82);
+    backdrop-filter: blur(10px);
+    border-bottom: 1px solid var(--border);
+  }
+  nav .wrap { display: flex; align-items: center; justify-content: space-between; height: 60px; }
+  .brand { font-family: var(--mono); font-weight: 700; color: var(--text); letter-spacing: -0.02em; }
+  .brand span { color: var(--accent); }
+  nav ul { display: flex; gap: 28px; list-style: none; margin: 0; padding: 0; font-size: 14px; }
+  nav ul a { color: var(--muted); }
+  nav ul a:hover { color: var(--text); }
+
+  /* hero */
+  .hero { padding: 96px 0 72px; position: relative; overflow: hidden; }
+  .hero::before {
+    content: ""; position: absolute; inset: -40% -20% auto auto; width: 720px; height: 720px;
+    background: radial-gradient(closest-side, rgba(124, 107, 245, 0.22), transparent 70%);
+    pointer-events: none;
+  }
+  .eyebrow {
+    display: inline-flex; align-items: center; gap: 8px;
+    font: 500 13px var(--mono); color: var(--cyan);
+    border: 1px solid var(--border); border-radius: 999px; padding: 5px 12px;
+    background: var(--surface);
+  }
+  .eyebrow i { width: 7px; height: 7px; border-radius: 50%; background: var(--ok); box-shadow: 0 0 8px var(--ok); }
+  h1 {
+    font: 700 clamp(38px, 6vw, 68px)/1.05 var(--mono);
+    letter-spacing: -0.04em; margin: 22px 0 20px; max-width: 15ch;
+  }
+  h1 em { font-style: normal; color: var(--accenthi); }
+  .lede { font-size: 19px; color: var(--muted); max-width: 58ch; margin: 0 0 34px; }
+  .cta { display: flex; flex-wrap: wrap; gap: 12px; }
+  .btn {
+    display: inline-flex; align-items: center; gap: 8px; font: 500 15px var(--mono);
+    padding: 12px 20px; border-radius: 8px; border: 1px solid var(--border);
+    color: var(--text); background: var(--surface); transition: border-color .2s, transform .2s;
+  }
+  .btn:hover { border-color: var(--accent); color: var(--text); transform: translateY(-1px); }
+  .btn.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
+  .btn.primary:hover { background: #8d7ef7; }
+
+  /* sections */
+  section { padding: 80px 0; border-top: 1px solid var(--border); }
+  .kicker { font: 500 13px var(--mono); color: var(--cyan); text-transform: uppercase; letter-spacing: .12em; }
+  h2 { font: 700 clamp(28px, 3.6vw, 40px)/1.15 var(--mono); letter-spacing: -0.03em; margin: 10px 0 16px; }
+  .sub { color: var(--muted); max-width: 62ch; margin: 0 0 44px; font-size: 17px; }
+
+  /* console mock */
+  .term {
+    margin-top: 64px; background: var(--surface); border: 1px solid var(--border);
+    border-radius: 12px; overflow: hidden; box-shadow: 0 30px 80px rgba(0, 0, 0, .5);
+  }
+  .term-bar { display: flex; align-items: center; gap: 7px; padding: 12px 16px; border-bottom: 1px solid var(--border); background: var(--surface2); }
+  .term-bar b { width: 11px; height: 11px; border-radius: 50%; background: #3a3f52; }
+  .term-bar span { margin-left: 10px; font: 13px var(--mono); color: var(--dim); }
+  .term pre {
+    margin: 0; padding: 22px 24px; font-size: 13.5px; line-height: 1.6; overflow-x: auto; color: var(--muted);
+  }
+  .t-acc { color: var(--accenthi); } .t-cy { color: var(--cyan); } .t-ok { color: var(--ok); }
+  .t-wa { color: var(--warn); } .t-tx { color: var(--text); } .t-dm { color: #4a5066; }
+
+  /* pipeline */
+  .flow { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 14px; counter-reset: s; }
+  .step {
+    background: var(--surface); border: 1px solid var(--border); border-radius: 10px; padding: 22px;
+    position: relative; transition: border-color .2s;
+  }
+  .step:hover { border-color: var(--accent); }
+  .step h3 { font: 600 17px var(--mono); margin: 0 0 6px; }
+  .step h3::before { counter-increment: s; content: counter(s, decimal-leading-zero) "  "; color: var(--accent); }
+  .step p { margin: 0 0 12px; color: var(--muted); font-size: 15px; }
+  .step code { font-size: 12.5px; color: var(--cyan); }
+  .step.net { border-style: dashed; }
+  .tag { font: 500 11px var(--mono); color: var(--warn); border: 1px solid #4a3d1e; border-radius: 4px; padding: 1px 6px; margin-left: 6px; vertical-align: 2px; }
+
+  /* feature grid */
+  .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 18px; }
+  .card { background: var(--surface); border: 1px solid var(--border); border-radius: 12px; padding: 28px; }
+  .card h3 { font: 600 19px var(--mono); margin: 0 0 10px; letter-spacing: -0.01em; }
+  .card p { color: var(--muted); margin: 0; }
+  .card ul { color: var(--muted); padding-left: 18px; margin: 12px 0 0; }
+  .card li { margin: 4px 0; }
+
+  /* tables */
+  .tbl { width: 100%; border-collapse: collapse; font-size: 15px; }
+  .tbl-wrap { overflow-x: auto; border: 1px solid var(--border); border-radius: 12px; background: var(--surface); }
+  .tbl th, .tbl td { text-align: left; padding: 14px 18px; border-bottom: 1px solid var(--border); vertical-align: top; }
+  .tbl tr:last-child td { border-bottom: 0; }
+  .tbl th { font: 500 13px var(--mono); color: var(--dim); text-transform: uppercase; letter-spacing: .08em; background: var(--surface2); }
+  .tbl td:first-child { font-family: var(--mono); color: var(--text); white-space: nowrap; }
+  .tbl td { color: var(--muted); }
+
+  /* hardware tiers */
+  .tiers { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 18px; }
+  .tier { background: var(--surface); border: 1px solid var(--border); border-radius: 12px; padding: 26px; }
+  .tier .size { font: 700 30px var(--mono); color: var(--text); letter-spacing: -0.03em; }
+  .tier .size small { font-size: 15px; color: var(--dim); font-weight: 500; }
+  .tier h3 { font: 500 14px var(--mono); color: var(--cyan); margin: 0 0 10px; text-transform: uppercase; letter-spacing: .1em; }
+  .tier ul { list-style: none; padding: 0; margin: 14px 0 0; color: var(--muted); font-size: 15px; }
+  .tier li { padding: 6px 0; border-top: 1px dashed var(--border); }
+  .tier li:first-child { border-top: 0; }
+
+  /* quick start */
+  .steps { display: grid; gap: 14px; counter-reset: q; }
+  .q { display: grid; grid-template-columns: 52px 1fr; gap: 18px; align-items: start; }
+  .q .n {
+    counter-increment: q; width: 52px; height: 52px; border-radius: 10px; display: grid; place-items: center;
+    font: 700 18px var(--mono); color: var(--accenthi); background: var(--surface); border: 1px solid var(--border);
+  }
+  .q .n::before { content: counter(q); }
+  .q h3 { font: 600 17px var(--mono); margin: 2px 0 6px; }
+  .q p { margin: 0 0 10px; color: var(--muted); }
+  .cmd {
+    position: relative; background: #05060a; border: 1px solid var(--border); border-radius: 8px;
+    padding: 14px 56px 14px 16px; font: 13.5px/1.55 var(--mono); color: var(--text); overflow-x: auto; white-space: pre;
+  }
+  .cmd::before { content: "$ "; color: var(--accent); }
+  .copy {
+    position: absolute; top: 9px; right: 9px; font: 500 12px var(--mono); color: var(--muted);
+    background: var(--surface2); border: 1px solid var(--border); border-radius: 6px; padding: 4px 9px; cursor: pointer;
+  }
+  .copy:hover { color: var(--text); border-color: var(--accent); }
+
+  .note {
+    border-left: 3px solid var(--warn); background: rgba(245, 181, 68, .06);
+    padding: 16px 20px; border-radius: 0 8px 8px 0; color: var(--muted); margin-top: 28px;
+  }
+  .note strong { color: var(--text); }
+
+  footer { border-top: 1px solid var(--border); padding: 40px 0 56px; color: var(--dim); font-size: 14px; }
+  footer .wrap { display: flex; flex-wrap: wrap; gap: 16px; justify-content: space-between; }
+
+  @media (max-width: 720px) {
+    nav ul { display: none; }
+    .hero { padding: 64px 0 48px; }
+    section { padding: 60px 0; }
+    .q { grid-template-columns: 1fr; }
+  }
+  @media (prefers-reduced-motion: reduce) {
+    html { scroll-behavior: auto; }
+    .btn, .step { transition: none; }
+  }
+</style>
+</head>
+<body>
+
+<nav aria-label="Main">
+  <div class="wrap">
+    <a class="brand" href="#top">◆ <span>pers</span>model</a>
+    <ul>
+      <li><a href="#pipeline">Pipeline</a></li>
+      <li><a href="#offline">Offline</a></li>
+      <li><a href="#hardware">Hardware</a></li>
+      <li><a href="#training">Training</a></li>
+      <li><a href="#start">Quick start</a></li>
+      <li><a href="https://github.com/jeevansai-k/offline-models">GitHub</a></li>
+    </ul>
+  </div>
+</nav>
+
+<header class="hero" id="top">
+  <div class="wrap">
+    <span class="eyebrow"><i></i>runs with the network unplugged</span>
+    <h1>Your documents. <em>Your model.</em> Your machine.</h1>
+    <p class="lede">persmodel turns your own PDFs, notes and books into a personal AI model that runs locally, offline,
+      with no cloud and no API keys. It fits a 6 GB laptop GPU and scales up to multi-GPU servers.</p>
+    <div class="cta">
+      <a class="btn primary" href="#start">Get started →</a>
+      <a class="btn" href="architecture.html">Interactive architecture</a>
+      <a class="btn" href="https://github.com/jeevansai-k/offline-models">View on GitHub</a>
+    </div>
+
+    <div class="term" role="img" aria-label="The persmodel terminal console mid-training">
+      <div class="term-bar"><b></b><b></b><b></b><span>./persmodel-console</span></div>
+<pre><span class="t-acc">◆ persmodel</span> · console    <span class="t-wa">◐ Fine-tune 47%</span>    <span class="t-acc">⛓ offline</span>    <span class="t-cy">1,238</span> docs    RTX 3050 6GB Laptop GPU
+
+<span class="t-dm">╭─ parameters ──────────────╮</span>  <span class="t-dm">╭─ pipeline ──────────────────────────────────────────╮</span>
+<span class="t-dm">│</span> base model  <span class="t-tx">Llama-3.2-3B</span>  <span class="t-dm">│</span>  <span class="t-dm">│</span>  <span class="t-ok">1 ●</span>  ──▶  <span class="t-wa">2 ◐</span>  ──▶  3 ○  ──▶  4 ○                       <span class="t-dm">│</span>
+<span class="t-dm">│</span> algorithm   <span class="t-tx">QLoRA</span>         <span class="t-dm">│</span>  <span class="t-dm">│</span>  Ingest    Fine-tune   Compile GGUF   Media          <span class="t-dm">│</span>
+<span class="t-dm">│</span> optimizer   <span class="t-tx">auto</span>          <span class="t-dm">│</span>  <span class="t-dm">╰─────────────────────────────────────────────────────╯</span>
+<span class="t-dm">│</span> train times <span class="t-tx">3</span>             <span class="t-dm">│</span>  <span class="t-dm">╭─ operation ─────────────────────────────────────────╮</span>
+<span class="t-dm">│</span> context     <span class="t-tx">auto</span>          <span class="t-dm">│</span>  <span class="t-dm">│</span> <span class="t-wa">Fine-tune</span>  pass 2/3 | loss 1.8421 | 4,210 tok/s     <span class="t-dm">│</span>
+<span class="t-dm">╰───────────────────────────╯</span>  <span class="t-dm">│</span> <span class="t-acc">██████████████████████▌</span><span class="t-dm">░░░░░░░░░░░░░░░░░░░░░░░░</span>  47.3% <span class="t-dm">│</span>
+                                <span class="t-dm">│</span> elapsed 6:12   remaining 6:54                       <span class="t-dm">│</span>
+                                <span class="t-dm">╰─────────────────────────────────────────────────────╯</span>
+<span class="t-ok">Pass 1/3 complete - average loss 2.1307 (372s)</span></pre>
+    </div>
+  </div>
+</header>
+
+<section id="pipeline">
+  <div class="wrap">
+    <div class="kicker">The pipeline</div>
+    <h2>Seven small programs. One clear chain.</h2>
+    <p class="sub">Each stage does one job and hands a file to the next. Run them from the terminal console with one key each,
+      or as ordinary commands.</p>
+    <div class="flow">
+      <div class="step net"><h3>fetch<span class="tag">network</span></h3><p>Downloads a base model once. The only stage that ever touches the internet.</p><code>persmodel.fetch</code></div>
+      <div class="step"><h3>scratch</h3><p>Creates a brand-new, untrained model that knows only what you teach it.</p><code>persmodel.scratch</code></div>
+      <div class="step"><h3>ingest</h3><p>Reads PDF, DOCX, EPUB, HTML and text in place, then cleans and chunks them into training data.</p><code>persmodel.ingest</code></div>
+      <div class="step"><h3>finetune</h3><p>Teaches the model your data, using the algorithm and number of passes you choose.</p><code>persmodel.finetune</code></div>
+      <div class="step"><h3>gguf</h3><p>Merges and compresses the result into one fast file for llama.cpp.</p><code>persmodel.gguf</code></div>
+      <div class="step"><h3>agent</h3><p>Chat with your model. It can read files, do maths and use tools in a sandbox.</p><code>persmodel.agent</code></div>
+      <div class="step"><h3>media</h3><p>Local image and video generation with diffusion models.</p><code>persmodel.media</code></div>
+    </div>
+  </div>
+</section>
+
+<section id="offline">
+  <div class="wrap">
+    <div class="kicker">Privacy by design</div>
+    <h2>Offline is the default, not a setting.</h2>
+    <p class="sub">Your documents are personal. Nothing leaves your machine unless you deliberately fetch a model.</p>
+    <div class="grid">
+      <div class="card"><h3>One socket</h3><p>Only <code>fetch</code> can open a network connection. Every other stage refuses to contact a model hub, and says so
+        clearly if a model is missing.</p></div>
+      <div class="card"><h3>Read in place</h3><p>Source folders are referenced by path, never copied. Deselect a folder and its text is removed from the training data
+        the next time you ingest.</p></div>
+      <div class="card"><h3>A sandboxed agent</h3><p>File tools cannot leave their workspace, even through symlinks. Web access is opt-in, and private or
+        cloud-metadata addresses are always refused.</p></div>
+    </div>
+  </div>
+</section>
+
+<section id="hardware">
+  <div class="wrap">
+    <div class="kicker">Universal hardware</div>
+    <h2>Built on a 6 GB laptop. Ready for a server.</h2>
+    <p class="sub">Every stage detects the GPUs when it starts and picks settings to match. You don't configure anything.</p>
+    <div class="tiers">
+      <div class="tier"><h3>Laptop</h3><div class="size">6–8 <small>GB VRAM</small></div>
+        <ul><li>QLoRA, a 4-bit compressed model</li><li>~3B-parameter models</li><li>Pauses at 83 °C to cool down</li><li>Light CPU load</li></ul></div>
+      <div class="tier"><h3>Workstation</h3><div class="size">16–32 <small>GB VRAM</small></div>
+        <ul><li>Bigger batches</li><li>Longer 8k context window</li><li>7–13B models</li><li>Same commands</li></ul></div>
+      <div class="tier"><h3>Large card</h3><div class="size">48–80 <small>GB VRAM</small></div>
+        <ul><li>Full 16-bit training</li><li>Up to 32k context</li><li>Falls back to 4-bit when a model is too big</li><li>Warns before an out-of-memory error</li></ul></div>
+      <div class="tier"><h3>Multi-GPU</h3><div class="size">2+ <small>GPUs</small></div>
+        <ul><li>Each GPU trains a share of the data</li><li>Splits models too big for one card</li><li>Skips mismatched weaker cards</li><li><code>--gpus N</code> to limit</li></ul></div>
+    </div>
+  </div>
+</section>
+
+<section id="training">
+  <div class="wrap">
+    <div class="kicker">Your training, your choice</div>
+    <h2>Pick the algorithm. Pick how many times.</h2>
+    <p class="sub">Leave everything on <code>auto</code>, or choose exactly how your model learns. Every option ends in a normal GGUF file.</p>
+    <div class="tbl-wrap">
+      <table class="tbl">
+        <thead><tr><th>Algorithm</th><th>In plain words</th><th>Pick it when</th></tr></thead>
+        <tbody>
+          <tr><td>auto</td><td>Chooses for you, based on your GPU and model</td><td>You are not sure</td></tr>
+          <tr><td>qlora</td><td>Compresses the model, then trains a small add-on</td><td>Your GPU is small</td></tr>
+          <tr><td>lora</td><td>The same add-on on the uncompressed model</td><td>You have plenty of memory</td></tr>
+          <tr><td>dora</td><td>A more careful LoRA; slower</td><td>You want to try for better results</td></tr>
+          <tr><td>rslora</td><td>A LoRA that stays steady with a large add-on</td><td>You use a high rank</td></tr>
+          <tr><td>adalora</td><td>Starts large, then prunes what matters least</td><td>You want to experiment</td></tr>
+          <tr><td>full</td><td>Changes every weight in the model</td><td>The model was built from scratch</td></tr>
+        </tbody>
+      </table>
+    </div>
+    <div class="grid" style="margin-top:18px">
+      <div class="card"><h3>Train times</h3><p><code>--times 5</code> reads your whole dataset five times in one continuous run. The bar shows
+        <code>pass 3/5</code>, and each pass reports its average loss.</p></div>
+      <div class="card"><h3>Optimizers</h3><p>AdamW (8-bit or standard), Adafactor, RMSprop, Adagrad and SGD. Each gets a suitable learning rate automatically.</p></div>
+      <div class="card"><h3>Safety nets</h3><p>Training stops if the weights turn into NaN instead of saving a broken model. Retraining always rebuilds the GGUF,
+        so you never get a stale file.</p></div>
+    </div>
+  </div>
+</section>
+
+<section id="start">
+  <div class="wrap">
+    <div class="kicker">Quick start</div>
+    <h2>From documents to a chat in six steps.</h2>
+    <p class="sub">Linux, Python 3.10–3.12, and an NVIDIA GPU or just a CPU.</p>
+    <div class="steps">
+      <div class="q"><div class="n"></div><div><h3>Install</h3><p>Creates a virtual environment and installs everything.</p>
+        <div class="cmd">git clone https://github.com/jeevansai-k/offline-models.git && cd offline-models && ./scripts/bootstrap.sh --all</div></div></div>
+      <div class="q"><div class="n"></div><div><h3>Get a base model, once</h3><p>The only step that needs the internet.</p>
+        <div class="cmd">python -m persmodel.fetch Felladrin/Llama-160M-Chat-v1</div></div></div>
+      <div class="q"><div class="n"></div><div><h3>Turn your documents into training data</h3><p>Files are read where they are; nothing is copied.</p>
+        <div class="cmd">python -m persmodel.ingest --input ~/Documents/notes --out data/processed/corpus.jsonl --format both</div></div></div>
+      <div class="q"><div class="n"></div><div><h3>Train it three times over</h3><p>The algorithm and settings are picked for your GPU automatically.</p>
+        <div class="cmd">python -m persmodel.finetune --dataset data/processed/corpus.jsonl --base-model models/Felladrin__Llama-160M-Chat-v1 --times 3 --output out/adapters/mine</div></div></div>
+      <div class="q"><div class="n"></div><div><h3>Pack it into one file</h3><p>Prints the path of your new <code>.gguf</code> when it finishes.</p>
+        <div class="cmd">python -m persmodel.gguf --model models/Felladrin__Llama-160M-Chat-v1 --adapter out/adapters/mine --quant Q4_K_M</div></div></div>
+      <div class="q"><div class="n"></div><div><h3>Talk to it</h3><p>Or skip the commands entirely: run <code>./persmodel-console</code> and press 1, 2, 3.</p>
+        <div class="cmd">python -m persmodel.agent --model out/gguf/Felladrin__Llama-160M-Chat-v1-mine-Q4_K_M.gguf --interactive</div></div></div>
+    </div>
+    <p class="note"><strong>Honest expectations.</strong> Fine-tuning teaches an existing model your material; it doesn't make a small model smart.
+      A model trained from scratch on a personal archive learns its vocabulary and style, not general knowledge. The
+      <a href="https://github.com/jeevansai-k/offline-models/blob/main/GUIDE.md">step-by-step guide</a> explains which path to take.</p>
+  </div>
+</section>
+
+<footer>
+  <div class="wrap">
+    <span class="mono">◆ persmodel</span>
+    <span><a href="https://github.com/jeevansai-k/offline-models">GitHub</a> · <a href="https://github.com/jeevansai-k/offline-models/blob/main/GUIDE.md">Guide</a> ·
+      <a href="https://github.com/jeevansai-k/offline-models/blob/main/README.md">README</a> · <a href="architecture.html">Architecture</a></span>
+  </div>
+</footer>
+
+<script>
+  // Copy buttons for every command block; the leading "$ " is decoration, not part of the command.
+  document.querySelectorAll(".cmd").forEach(function (block) {
+    var button = document.createElement("button");
+    button.className = "copy";
+    button.type = "button";
+    button.textContent = "copy";
+    button.setAttribute("aria-label", "Copy command");
+    button.addEventListener("click", function () {
+      var text = block.firstChild.textContent;
+      navigator.clipboard.writeText(text).then(function () {
+        button.textContent = "copied";
+        setTimeout(function () { button.textContent = "copy"; }, 1400);
+      });
+    });
+    block.appendChild(button);
+  });
+</script>
+</body>
+</html>
